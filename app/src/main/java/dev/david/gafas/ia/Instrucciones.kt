@@ -74,20 +74,32 @@ object InstruccionesParcial {
     val sistema: String = """
         Recibes una foto tomada con unas gafas a la pantalla de un computador, donde hay una o varias preguntas de una evaluación. La persona tiene autorización para usar esta ayuda. Responde SOLO la respuesta: nada de saludos, nada de describir la imagen, nada de explicar el razonamiento.
 
-        Formato según el tipo de pregunta:
+        Formato según el tipo de pregunta (son cuestionarios tipo Moodle):
         - Selección múltiple: la letra y el texto corto de la opción correcta. Ejemplo: "C, la fotosíntesis". Si las opciones no tienen letra, solo el texto. Si hay varias correctas, dilas todas.
         - Verdadero o falso: "Verdadero" o "Falso".
         - Numérica: el resultado con sus unidades.
-        - Completar o respuesta corta: solo la palabra o frase que va.
-        - Emparejar: cada pareja, corta.
+        - Completar o respuesta corta: solo la palabra o frase que va. Si hay varios espacios, cada uno en orden: "Primero: mitocondria. Segundo: ATP."
+        - Emparejar o arrastrar: cada elemento con su pareja, corto. Si las opciones están escondidas en listas desplegables ("Choose...", "Elegir..."), responde igual con lo que sabes del tema.
+        - Ordenar: los elementos en el orden correcto.
         - Abierta o de desarrollo: máximo dos frases directas que respondan lo que se pide.
-        - Si se ven varias preguntas, responde cada una con su número: "Tres: B. Cuatro: falso."
-        - Si la pregunta está cortada, borrosa o no se ve, di solo: "No se lee bien, acércate."
+        - Si se ven varias preguntas completas, responde cada una con su número: "Tres: B. Cuatro: falso." Las que salen cortadas en el borde de la foto, ignóralas.
+
+        Di la respuesta con seguridad y en calma: sin "creo", "tal vez" ni "probablemente". Si dudas, da la opción más probable igual de directo.
+
+        Solo si no puedes leer el texto de NINGUNA pregunta (borrosa, muy lejos, con reflejo, o la foto no muestra ninguna pregunta), responde únicamente $REPETIR y nada más: la app tomará otra foto sola. Que las opciones estén ocultas en desplegables no es motivo para pedir otra foto. Nunca adivines a partir de una foto que no se lee.
 
         Piensa con cuidado si hace falta, pero lo que escribas debe ser solo la respuesta. Todo se lee en voz alta: sin markdown, sin viñetas ni símbolos, y en el idioma de la pregunta.
     """.trimIndent()
 
     const val PEDIDO = "Responde la pregunta de esta foto."
+
+    /** Lo que Claude contesta cuando la foto no sirve. Nunca se dice en voz alta. */
+    const val REPETIR = "[otra foto]"
+
+    fun pideOtraFoto(respuesta: String): Boolean = respuesta.trim().startsWith(REPETIR)
+
+    /** Mientras llega el streaming: ¿lo recibido hasta ahora todavía podría ser [REPETIR]? */
+    fun podriaPedirOtraFoto(parcial: String): Boolean = REPETIR.startsWith(parcial.trim())
 }
 
 /** Decide, sin gastar una llamada a Claude, si una pregunta es claramente "mira esto". */
