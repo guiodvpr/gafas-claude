@@ -8,6 +8,7 @@ import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import com.meta.wearable.dat.camera.Camera
 import com.meta.wearable.dat.camera.addCamera
+import com.meta.wearable.dat.camera.removeCamera
 import com.meta.wearable.dat.camera.types.PhotoData
 import com.meta.wearable.dat.camera.types.StreamConfiguration
 import com.meta.wearable.dat.camera.types.StreamState
@@ -43,10 +44,12 @@ import org.json.JSONObject
  * LOS OJOS. Toma una foto con la cámara de las gafas usando el SDK de Meta.
  *
  * La secuencia que exige el SDK es siempre la misma:
- *   sesión con las gafas → agregar cámara → arrancar el video → capturePhoto() → soltar la cámara
+ *   sesión con las gafas → agregar cámara → arrancar el video → capturePhoto() → soltar todo
  *
- * La sesión se deja abierta 2 minutos por si vuelves a preguntar algo visual (la segunda
- * foto sale bastante más rápido); después se cierra sola para no ocupar las gafas.
+ * Después de una foto el video sigue unos segundos: si hace falta otra (la primera salió
+ * borrosa), sale al instante del mismo video. Luego se suelta TODO: cámara y sesión.
+ * Soltar solo la cámara y reutilizar la sesión deja al SDK creyendo que las gafas están
+ * apagadas hasta reiniciar la app; por eso una sesión que ya tuvo cámara nunca se reutiliza.
  */
 class CamaraGafas(private val context: Context) : Herramienta {
     override val nombre = "ver_camara"
@@ -67,6 +70,9 @@ class CamaraGafas(private val context: Context) : Herramienta {
     private val estadoSesion = MutableStateFlow<DeviceSessionState?>(null)
     private var vigias: List<Job> = emptyList()
     private var cierreProgramado: Job? = null
+    private var camara: Camera? = null
+    private val estadoVideo = MutableStateFlow<StreamState?>(null)
+    private var vigiaVideo: Job? = null
 
     /**
      * En modo parcial la sesión con las gafas se queda abierta mientras dure el modo:
@@ -104,9 +110,10 @@ class CamaraGafas(private val context: Context) : Herramienta {
         if (!disponible) return
         withContext(Dispatchers.Main) {
             candado.withLock {
+                if (camara != null) return@withLock // el video sigue de la foto anterior: ya está caliente
                 cierreProgramado?.cancel()
                 if (sesionLista() != null) Diario.info("Sesión con las gafas lista de antemano")
-                programarCierre()
+                programarCierre(trasFoto = false)
             }
         }
     }
@@ -114,42 +121,19 @@ class CamaraGafas(private val context: Context) : Herramienta {
     private class Falla(mensaje: String) : Exception(mensaje)
 
     private suspend fun tomar(nitida: Boolean): Captura {
-        if (!Gafas.listo) throw Falla("El enlace con las gafas no está listo. Abre la app y acepta el permiso de Bluetooth.")
-        if (!Estado.gafas.value.registrada) {
-            throw Falla("La cámara no está conectada todavía: en la app, toca Conectar con Meta AI.")
-        }
-        // Si las gafas no contestan se intenta igual con lo último que se supo: la foto misma dirá si falla
-        Gafas.consultarPermisoDeCamara()
-            .onSuccess { if (!it) throw Falla("Falta el permiso de cámara de las gafas: en la app, toca Permitir cámara.") }
-            .onFailure {
-                if (!Estado.gafas.value.camaraPermitida) {
-                    throw Falla("No pude comprobar el permiso de cámara con las gafas (${it.message}). ¿Están puestas y conectadas?")
-                }
-            }
-
         cierreProgramado?.cancel()
-        val activa = sesionLista() ?: throw Falla("No logré conectarme a las gafas. ¿Están puestas y encendidas?")
-
-        var detalle = ""
-        var camara: Camera? = null
-        activa.addCamera(StreamConfiguration(videoQuality = VideoQuality.MEDIUM, frameRate = 15))
-            .onSuccess { camara = it }
-            .onFailure { error, _ -> detalle = error.description }
-        val cam = camara ?: throw Falla("No pude activar la cámara. $detalle".trim())
-
-        val estadoVideo = MutableStateFlow<StreamState?>(null)
-        val vigia = scope.launch { cam.stream.state.collect { estadoVideo.value = it } }
+        // Si el video sigue andando desde la foto anterior, la foto sale de inmediato
+        val cam = camara?.takeIf { estadoVideo.value == StreamState.STREAMING } ?: abrirCamara()
         try {
-            cam.stream.start().onFailure { error, _ -> detalle = error.description }
-            val enVivo = withTimeoutOrNull(10_000) { estadoVideo.first { it == StreamState.STREAMING } }
-            if (enVivo == null) throw Falla("La cámara no arrancó a tiempo. $detalle".trim())
-            delay(400) // un instante para que la exposición se acomode
-
+            var detalle = ""
             var foto: PhotoData? = null
             cam.stream.capturePhoto()
                 .onSuccess { foto = it }
                 .onFailure { error, _ -> detalle = error.description }
-            val datos = foto ?: throw Falla("No pude tomar la foto. $detalle".trim())
+            val datos = foto ?: run {
+                fallo() // la próxima vez se arranca de cero
+                throw Falla("No pude tomar la foto. $detalle".trim())
+            }
 
             return withContext(Dispatchers.Default) {
                 val bitmap = decodificar(datos) ?: throw Falla("La foto llegó dañada.")
@@ -157,18 +141,79 @@ class CamaraGafas(private val context: Context) : Herramienta {
                 Captura(Base64.encodeToString(jpeg, Base64.NO_WRAP), guardar(jpeg))
             }
         } finally {
-            vigia.cancel()
-            runCatching { cam.stop() } // suelta la cámara; la sesión sigue viva
-            programarCierre()
+            programarCierre(trasFoto = true)
         }
     }
 
-    /** La sesión se cierra sola si nadie la usa un rato, para no ocupar las gafas. */
-    private fun programarCierre() {
+    /** Sesión, cámara y video andando. Si algo falla, suelta todo y explica qué pasó. */
+    private suspend fun abrirCamara(): Camera {
+        if (!Gafas.listo) throw Falla("El enlace con las gafas no está listo. Abre la app y acepta el permiso de Bluetooth.")
+        if (!Estado.gafas.value.registrada) {
+            throw Falla("La cámara no está conectada todavía: en la app, toca Conectar con Meta AI.")
+        }
+        // Si las gafas confirmaron el permiso hace poco no se les vuelve a preguntar: es una ida y
+        // vuelta menos. Si no contestan se intenta igual con lo último que se supo.
+        if (!Gafas.permisoReciente()) {
+            Gafas.consultarPermisoDeCamara()
+                .onSuccess { if (!it) throw Falla("Falta el permiso de cámara de las gafas: en la app, toca Permitir cámara.") }
+                .onFailure {
+                    if (!Estado.gafas.value.camaraPermitida) {
+                        throw Falla("No pude comprobar el permiso de cámara con las gafas (${it.message}). ¿Están puestas y conectadas?")
+                    }
+                }
+        }
+
+        val activa = sesionLista() ?: throw Falla("No logré conectarme a las gafas. ¿Están puestas y encendidas?")
+
+        var detalle = ""
+        var nueva: Camera? = null
+        activa.addCamera(StreamConfiguration(videoQuality = VideoQuality.MEDIUM, frameRate = 15))
+            .onSuccess { nueva = it }
+            .onFailure { error, _ -> detalle = error.description }
+        val cam = nueva ?: run {
+            fallo()
+            throw Falla("No pude activar la cámara. $detalle".trim())
+        }
+        camara = cam
+        vigiaVideo = scope.launch { cam.stream.state.collect { estadoVideo.value = it } }
+
+        cam.stream.start().onFailure { error, _ -> detalle = error.description }
+        val enVivo = withTimeoutOrNull(10_000) { estadoVideo.first { it == StreamState.STREAMING } }
+        if (enVivo == null) {
+            fallo()
+            throw Falla("La cámara no arrancó a tiempo. $detalle".trim())
+        }
+        delay(200) // un instante para que la exposición se acomode
+        return cam
+    }
+
+    /** Algo salió mal: se suelta todo y la próxima vez se le vuelve a preguntar el permiso a las gafas. */
+    private fun fallo() {
+        cerrarSesion()
+        Gafas.olvidarPermiso()
+    }
+
+    /** Ya no hará falta otra foto: suelta la cámara ya (se apaga el LED) en vez de esperar. */
+    fun soltar() {
+        if (camara != null) programarCierre(trasFoto = true, ya = true)
+    }
+
+    /**
+     * Tras una foto el video sigue [CAMARA_ABIERTA_MS] por si hace falta otra (o hasta que
+     * avisen con [soltar]); después se suelta todo y, en modo parcial, se abre una sesión
+     * NUEVA (sin cámara) para la próxima. Sin foto de por medio, una sesión ociosa se cierra
+     * sola para no ocupar las gafas.
+     */
+    private fun programarCierre(trasFoto: Boolean, ya: Boolean = false) {
         cierreProgramado?.cancel()
         cierreProgramado = scope.launch {
-            delay(if (mantenerSesion) SESION_PARCIAL_MS else SESION_OCIOSA_MS)
+            if (!ya) delay(if (trasFoto) CAMARA_ABIERTA_MS else if (mantenerSesion) SESION_PARCIAL_MS else SESION_OCIOSA_MS)
             candado.withLock { cerrarSesion() }
+            if (trasFoto && mantenerSesion) {
+                // Las gafas rechazan una sesión nueva abierta apenas se soltó la cámara: hay que darles un respiro
+                delay(PAUSA_ANTES_DE_PRECALENTAR_MS)
+                precalentar()
+            }
         }
     }
 
@@ -196,6 +241,12 @@ class CamaraGafas(private val context: Context) : Herramienta {
     }
 
     private fun cerrarSesion() {
+        vigiaVideo?.cancel()
+        vigiaVideo = null
+        runCatching { camara?.stop() }
+        runCatching { sesion?.removeCamera() }
+        camara = null
+        estadoVideo.value = null
         vigias.forEach { it.cancel() }
         vigias = emptyList()
         runCatching { sesion?.stop() }
@@ -248,6 +299,10 @@ class CamaraGafas(private val context: Context) : Herramienta {
 
     companion object {
         private const val SESION_OCIOSA_MS = 2 * 60 * 1000L
+
+        // Lo que el video sigue andando tras una foto: alcanza para que Claude pida otra
+        private const val CAMARA_ABIERTA_MS = 10_000L
+        private const val PAUSA_ANTES_DE_PRECALENTAR_MS = 3_000L
         private const val SESION_PARCIAL_MS = 30 * 60 * 1000L
         private const val LADO_MAXIMO = 1280f
 

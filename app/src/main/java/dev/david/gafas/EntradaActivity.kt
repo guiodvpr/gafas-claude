@@ -17,6 +17,14 @@ import dev.david.gafas.servicio.AsistenteService
  *    llega a las gafas. Si el asistente está apagado, vibra dos veces: no pudo.
  *  - Celular DESBLOQUEADO → abre la app normal.
  *
+ * Excepción: si la abrió el BOTÓN LATERAL toma la foto aunque el celular esté desbloqueado.
+ * Ajustes de Samsung solo deja elegir una entrada por app (esta misma, la del ícono), así que
+ * se distingue por quién la abre: el doble toque lo lanza el sistema ("android"), el ícono
+ * lo lanza el launcher.
+ *
+ * Ojo: con el celular bloqueado, Samsung no abre ninguna app desde el botón lateral; pide
+ * desbloquear y la abre después (también como "android"), así que la foto sale al desbloquear.
+ *
  * Vive en su propia tarea (taskAffinity) para que Android la cree de nuevo en cada toque,
  * aunque la app esté abierta de fondo. Si compartiera tarea con la pantalla principal,
  * Android traería esa pantalla al frente y esta puerta nunca se enteraría.
@@ -25,7 +33,8 @@ class EntradaActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val bloqueado = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-        if (bloqueado) {
+        val desdeBotonLateral = referrer?.host == "android"
+        if (bloqueado || desdeBotonLateral) {
             setShowWhenLocked(true)
             if (AsistenteService.instancia != null) {
                 AsistenteService.enviar(this, AsistenteService.ACCION_FOTO)

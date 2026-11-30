@@ -1,6 +1,7 @@
 package dev.david.gafas.gafas
 
 import android.content.Context
+import android.os.SystemClock
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
@@ -25,6 +26,9 @@ object Gafas {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var seguimientoDeBateria: Job? = null
     private var revision: Job? = null
+
+    @Volatile
+    private var permisoConfirmadoEn = 0L
 
     @Volatile
     var listo = false
@@ -120,12 +124,23 @@ object Gafas {
     /** Meta AI confirmó que la persona permitió la cámara. */
     fun camaraPermitidaEnMetaAi() = anotarPermiso(true, "Meta AI")
 
+    /** ¿Se confirmó el permiso hace poco? Entonces la foto no necesita preguntarlo otra vez. */
+    fun permisoReciente(): Boolean =
+        Estado.gafas.value.camaraPermitida && SystemClock.elapsedRealtime() - permisoConfirmadoEn < PERMISO_VIGENTE_MS
+
+    /** La cámara falló: la próxima foto vuelve a preguntar, por si el permiso se perdió. */
+    fun olvidarPermiso() {
+        permisoConfirmadoEn = 0L
+    }
+
     private fun anotarPermiso(permitido: Boolean, fuente: String) {
         val antes = Estado.gafas.value.camaraPermitida
+        permisoConfirmadoEn = if (permitido) SystemClock.elapsedRealtime() else 0L
         Estado.gafas.update { it.copy(camaraPermitida = permitido) }
         if (permitido != antes) Diario.info("Cámara de las gafas ${if (permitido) "permitida" else "sin permiso"} (según $fuente)")
     }
 
     private const val INTENTOS_PERMISO = 4
     private const val ESPERA_PERMISO_MS = 2_500L
+    private const val PERMISO_VIGENTE_MS = 10 * 60 * 1000L
 }

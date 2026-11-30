@@ -63,7 +63,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Puerta de entrada: el ícono y el botón lateral abren esto. Bloqueado = foto; desbloqueado = abre la app -->
+        <!-- Puerta de entrada: el ícono y el botón lateral abren esto. Botón lateral o bloqueado = foto; ícono = abre la app -->
         <activity
             android:name=".EntradaActivity"
             android:exported="true"

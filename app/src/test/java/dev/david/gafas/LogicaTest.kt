@@ -4,6 +4,7 @@ import dev.david.gafas.audio.Frases
 import dev.david.gafas.audio.Wav
 import dev.david.gafas.ia.Ensamblador
 import dev.david.gafas.ia.ErrorApi
+import dev.david.gafas.ia.InstruccionesParcial
 import dev.david.gafas.ia.PerfilModelo
 import dev.david.gafas.ia.Vision
 import dev.david.gafas.nucleo.Texto
@@ -110,6 +111,17 @@ class LogicaTest {
         assertFalse(Vision.pideVer("qué hora es"))
         assertFalse(Vision.pideVer("explícame esto del blockchain"))
         assertFalse(Vision.pideVer("qué tengo mañana en el calendario"))
+    }
+
+    @Test fun distingueElPedidoDeOtraFoto() {
+        assertTrue(InstruccionesParcial.pideOtraFoto("[otra foto]"))
+        assertTrue(InstruccionesParcial.pideOtraFoto(" [otra foto]\n"))
+        assertFalse(InstruccionesParcial.pideOtraFoto("C, la fotosíntesis"))
+        // Mientras llega por partes no se sabe todavía: no hay que decir nada
+        assertTrue(InstruccionesParcial.podriaPedirOtraFoto(""))
+        assertTrue(InstruccionesParcial.podriaPedirOtraFoto("[otra"))
+        assertFalse(InstruccionesParcial.podriaPedirOtraFoto("Verdadero"))
+        assertFalse(InstruccionesParcial.podriaPedirOtraFoto("[otra foto] y algo más"))
     }
 
     // ── Perfil de modelo ──

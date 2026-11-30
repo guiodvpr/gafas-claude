@@ -25,10 +25,12 @@ import dev.david.gafas.audio.Voz
 import dev.david.gafas.datos.Historial
 import dev.david.gafas.datos.Rol
 import dev.david.gafas.gafas.Gafas
+import dev.david.gafas.herramientas.CamaraGafas
 import dev.david.gafas.herramientas.Catalogo
 import dev.david.gafas.ia.Agente
 import dev.david.gafas.ia.ClaudeApi
 import dev.david.gafas.ia.Instrucciones
+import dev.david.gafas.ia.InstruccionesParcial
 import dev.david.gafas.ia.Vision
 import dev.david.gafas.nucleo.Ajustes
 import dev.david.gafas.nucleo.Diario
@@ -430,43 +432,82 @@ class AsistenteService : Service() {
             oido?.pedir(if (ajustes.interrumpible && audioAbierto) Oido.Modo.ESPERANDO_FRASE else Oido.Modo.DORMIDO)
             Estado.parcial.value = ""
             Estado.respuestaViva.value = ""
-            Estado.fase.value = Fase.ACTUANDO
-            Estado.detalle.value = "Tomando la foto…"
-            tono(Voz.Sonido.TE_ESCUCHO)
 
-            val captura = catalogo.camara.capturar(nitida = true).getOrElse { error ->
-                val mensaje = error.message ?: "No pude tomar la foto."
-                Estado.respuestaParcial.value = RespuestaParcial(mensaje, null, segundos(), lista = true)
+            // Si la foto falla o Claude no la puede leer, se toma otra sola: la persona solo oye
+            // los dos tonos de nuevo y se queda quieta mirando la pregunta.
+            var captura: CamaraGafas.Captura? = null
+            var respuesta = ""
+            var fotos = 0
+            while (fotos < FOTOS_PARCIAL && vigente()) {
+                fotos++
+                if (fotos > 1) delay(PAUSA_ENTRE_FOTOS_MS) // un instante para que la cabeza se quede quieta
+                Estado.fase.value = Fase.ACTUANDO
+                Estado.detalle.value = if (fotos == 1) "Tomando la foto…" else "Otra foto ($fotos de $FOTOS_PARCIAL)…"
+                tono(Voz.Sonido.TE_ESCUCHO)
+
+                val esta = catalogo.camara.capturar(nitida = true).getOrElse { error ->
+                    Diario.error("Parcial · foto $fotos falló: ${error.message}")
+                    // Sin permiso o sin gafas, repetir no arregla nada
+                    if (!catalogo.camara.disponible) break
+                    continue
+                }
+                captura = esta
+                // Segundo tono: la foto ya quedó, puedes mover la cabeza
+                tono(Voz.Sonido.ENTENDIDO)
+                Diario.info("Parcial · foto $fotos en ${"%.1f".format(segundos())} s")
+                Estado.fase.value = Fase.PENSANDO
+                Estado.detalle.value = ""
+                Estado.respuestaParcial.value = RespuestaParcial("", esta.archivo, segundos(), lista = false)
+
+                // Nada se dice ni se muestra mientras lo recibido todavía pueda ser el pedido de otra foto
+                val frases = Frases()
+                val dicho = StringBuilder()
+                var esRespuesta = false
+                val texto = agente.responderFoto(Agente.Foto(esta.jpegBase64, esta.archivo), ajustes.parcialPreciso) { trozo ->
+                    if (vigente()) {
+                        dicho.append(trozo)
+                        val nuevo = if (esRespuesta) {
+                            trozo
+                        } else if (InstruccionesParcial.podriaPedirOtraFoto(dicho.toString())) {
+                            null
+                        } else {
+                            esRespuesta = true
+                            dicho.toString()
+                        }
+                        if (nuevo != null) {
+                            Estado.respuestaParcial.value = RespuestaParcial(dicho.toString().trim(), esta.archivo, segundos(), lista = false)
+                            frases.agregar(nuevo).forEach { decir(it) }
+                        }
+                    }
+                }
+                if (InstruccionesParcial.pideOtraFoto(texto)) {
+                    Diario.info("Parcial · la foto $fotos no se lee, otra")
+                    continue
+                }
+                frases.cortar()?.let { decir(it) }
+                respuesta = texto.ifBlank { "No encontré una respuesta en la foto." }
+                if (!esRespuesta) decir(respuesta)
+                break
+            }
+
+            if (!vigente()) return
+            // Ya hay respuesta (o se rindió): no hará falta otra foto, que se apague el LED ya
+            catalogo.camara.soltar()
+            if (respuesta.isEmpty()) {
+                val mensaje = if (captura == null) "No pude tomar la foto." else "No se lee bien, acércate."
+                Estado.respuestaParcial.value = RespuestaParcial(mensaje, captura?.archivo, segundos(), lista = true)
                 tono(Voz.Sonido.NADA)
-                decir("No pude tomar la foto.")
+                decir(mensaje)
                 if (enVoz) voz.esperarSilencio()
                 reposar()
                 return
             }
-            // Segundo tono: la foto ya quedó, puedes mover la cabeza
-            tono(Voz.Sonido.ENTENDIDO)
-            Diario.info("Parcial · foto en ${"%.1f".format(segundos())} s")
-            Estado.fase.value = Fase.PENSANDO
-            Estado.detalle.value = ""
-            Estado.respuestaParcial.value = RespuestaParcial("", captura.archivo, 0f, lista = false)
-
-            val frases = Frases()
-            val dicho = StringBuilder()
-            val texto = agente.responderFoto(Agente.Foto(captura.jpegBase64, captura.archivo), ajustes.parcialPreciso) { trozo ->
-                if (vigente()) {
-                    dicho.append(trozo)
-                    Estado.respuestaParcial.value = RespuestaParcial(dicho.toString().trim(), captura.archivo, segundos(), lista = false)
-                    frases.agregar(trozo).forEach { decir(it) }
-                }
-            }
-            frases.cortar()?.let { decir(it) }
-            val respuesta = texto.ifBlank { "No encontré una respuesta en la foto." }
-            if (dicho.isBlank()) decir(respuesta)
 
             val total = segundos()
-            Estado.respuestaParcial.value = RespuestaParcial(respuesta, captura.archivo, total, lista = true)
-            Historial.agregar(Rol.CLAUDE, respuesta, listOf("Modo parcial", "%.1f s".format(total)), captura.archivo)
-            Diario.info("Parcial · respuesta completa en ${"%.1f".format(total)} s")
+            val etiquetaFotos = if (fotos == 1) "1 foto" else "$fotos fotos"
+            Estado.respuestaParcial.value = RespuestaParcial(respuesta, captura?.archivo, total, lista = true)
+            Historial.agregar(Rol.CLAUDE, respuesta, listOf("Modo parcial", etiquetaFotos, "%.1f s".format(total)), captura?.archivo)
+            Diario.info("Parcial · respuesta completa en ${"%.1f".format(total)} s con $etiquetaFotos")
             if (enVoz) voz.esperarSilencio()
             reposar()
         } catch (e: CancellationException) {
@@ -474,6 +515,7 @@ class AsistenteService : Service() {
         } catch (e: Exception) {
             val explicacion = ClaudeApi.explicar(e)
             Diario.error("Falló el modo parcial", e)
+            catalogo.camara.soltar()
             Estado.respuestaParcial.value = RespuestaParcial(explicacion, null, segundos(), lista = true)
             tono(Voz.Sonido.NADA)
             decir(explicacion)
@@ -696,6 +738,10 @@ class AsistenteService : Service() {
         const val EXTRA_TEXTO = "texto"
         private const val CANAL = "asistente"
         private const val ID_NOTIFICACION = 1
+
+        // Modo parcial: cuántas fotos intentar antes de rendirse, y la pausa entre una y otra
+        private const val FOTOS_PARCIAL = 4
+        private const val PAUSA_ENTRE_FOTOS_MS = 600L
 
         /** El servicio que está corriendo, si lo hay. Mismo proceso, así que basta una referencia. */
         @Volatile
