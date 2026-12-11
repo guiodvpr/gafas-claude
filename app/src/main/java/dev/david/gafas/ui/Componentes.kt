@@ -208,7 +208,7 @@ fun Campo(
 // ───────────────────────── Íconos ─────────────────────────
 // Dibujados a mano con líneas: no dependen de ninguna librería de íconos.
 
-enum class Glifo { ORBE, CHAT, CAPACIDADES, AJUSTES, ENVIAR, PARAR, MICROFONO, CHECK, ALERTA, CERRAR, MAS }
+enum class Glifo { ORBE, WORK, CHAT, CAPACIDADES, AJUSTES, ENVIAR, PARAR, MICROFONO, CHECK, ALERTA, CERRAR, MAS }
 
 @Composable
 fun Icono(glifo: Glifo, color: Color, modifier: Modifier = Modifier, lado: Dp = 24.dp) {
@@ -230,6 +230,12 @@ fun Icono(glifo: Glifo, color: Color, modifier: Modifier = Modifier, lado: Dp = 
                 linea(6.5f, 20.5f, 11.5f, 17f)
                 linea(8f, 9.2f, 16f, 9.2f)
                 linea(8f, 12.6f, 13.5f, 12.6f)
+            }
+            Glifo.WORK -> {
+                // Un maletín
+                drawRoundRect(color, topLeft = p(3.5f, 7.5f), size = Size(17f * u, 12f * u), cornerRadius = CornerRadius(3f * u), style = trazo)
+                drawRoundRect(color, topLeft = p(8.8f, 4f), size = Size(6.4f * u, 3.5f * u), cornerRadius = CornerRadius(1.4f * u), style = trazo)
+                linea(3.5f, 12.8f, 20.5f, 12.8f)
             }
             Glifo.CAPACIDADES -> {
                 cuadrito(color, trazo, u, 4f, 4f)

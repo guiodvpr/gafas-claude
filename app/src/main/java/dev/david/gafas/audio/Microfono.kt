@@ -109,24 +109,24 @@ class Microfono {
         porGafas = false
     }
 
-    /** Volumen de 0 a 1 a partir de la raíz cuadrática media (RMS) de las muestras. */
-    private fun volumen(pcm: ByteArray, largo: Int): Float {
-        var suma = 0.0
-        var i = 0
-        while (i + 1 < largo) {
-            val muestra = (pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xFF)
-            suma += muestra.toDouble() * muestra
-            i += 2
-        }
-        val rms = sqrt(suma / maxOf(1, largo / 2))
-        return (rms / 4_000.0).toFloat().coerceIn(0f, 1f)
-    }
-
     /** Sube rápido y baja despacio, como la aguja de un vúmetro. */
     private fun suavizar(anterior: Float, nuevo: Float): Float =
         if (nuevo > anterior) anterior + (nuevo - anterior) * 0.6f else anterior + (nuevo - anterior) * 0.2f
 
     companion object {
+        /** Volumen de 0 a 1 a partir de la raíz cuadrática media (RMS) de las muestras. */
+        fun volumen(pcm: ByteArray, largo: Int): Float {
+            var suma = 0.0
+            var i = 0
+            while (i + 1 < largo) {
+                val muestra = (pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xFF)
+                suma += muestra.toDouble() * muestra
+                i += 2
+            }
+            val rms = sqrt(suma / maxOf(1, largo / 2))
+            return (rms / 4_000.0).toFloat().coerceIn(0f, 1f)
+        }
+
         const val TASA = 16_000
         const val BYTES_POR_SEGUNDO = TASA * 2
         const val BYTES_POR_PEDAZO = BYTES_POR_SEGUNDO / 10 // 100 ms

@@ -74,6 +74,9 @@ class AsistenteService : Service() {
     private lateinit var ruta: RutaAudio
     private lateinit var voz: Voz
     private lateinit var catalogo: Catalogo
+
+    /** Work usa la misma cámara: dos sesiones abiertas con las gafas a la vez chocarían. */
+    val camara get() = catalogo.camara
     private lateinit var agente: Agente
     private lateinit var transcriptor: Transcriptor
 

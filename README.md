@@ -53,6 +53,21 @@ Foto → respuesta directa, sin explicaciones. Se prende con la pastilla **Parci
 
 Lo que lo hace rápido: la foto va en la primera llamada (sin ida y vuelta), sin historial ni herramientas, y la sesión con la cámara se abre apenas prendes el modo y se mantiene abierta.
 
+## Work (reuniones y día laboral)
+
+Pestaña **Work**: las gafas escuchan la reunión, el celular muestra quién dice qué y te deja lista una respuesta. Todo lo visual (foto, screenshot) se analiza con lo que se está hablando de fondo.
+
+- **En vivo:** toca **Empezar**. La transcripción aparece en vivo con cada hablante en su color. Toca un nombre para ponerle nombre real o marcar "Soy yo". Si te preguntan algo (o dicen tu nombre), arriba aparece **Para decir** con una alternativa; tócala para copiarla.
+- **Botones:** **Foto** (cámara de las gafas: foto física de lo que tienes al frente), **Screenshot** (si el Mac está escuchando, le pide uno; si no, abre tus fotos del celular), **Orientar** (analiza la última imagen con la conversación), **Sugerir** (respuesta a lo último que dijeron), y la caja de texto: ➤ pregunta en privado, **Decir** convierte lo que escribes en una frase lista.
+- **Screenshots del celular:** al tomar uno, *Compartir → Work · Claude*.
+- **Screenshots del Mac:** Work → Ajustes → *Recibir del Mac*, y en el Mac `./mac/enviar-captura.sh configurar <IP> <TOKEN>` (el botón copia la línea). Luego `./mac/enviar-captura.sh area` con un atajo de teclado, o `./mac/enviar-captura.sh escuchar` para que el botón Screenshot del celular dispare la captura. Son píxeles reales (`screencapture`), no una foto de la pantalla.
+- **Memoria:** contextos de trabajo (rol, equipo, proyecto, cómo quieres sonar) + palabras clave para que la transcripción escriba bien nombres y siglas.
+- **Reuniones:** al terminar queda el resumen, tus compromisos y un glosario, para compartir o repasar.
+- **Transcripción:** Deepgram (nova-3, español + inglés, separa hablantes). Pon tu llave en Work → Ajustes. Sin llave usa Vosk en el celular: solo español y sin hablantes.
+- **Pausar** cierra el micrófono de verdad. Mientras hay reunión, el asistente de voz se apaga (no pueden compartir el micrófono).
+
+Ojo: el micrófono de las gafas oye lo que suena en el cuarto. En una llamada de Teams con audífonos, las otras voces no le llegan; en ese caso pon el audio del computador por parlante o usa el micrófono del celular (Work → Ajustes).
+
 ## Cómo está armado
 
 ```
@@ -87,13 +102,15 @@ Esto se construyó sin un celular ni el SDK de Android completo a la mano. Lo qu
 - ✅ Todo el código compila con Kotlin 2.2.21 contra el `android.jar` **real** de Android 16 (API 36), las corrutinas reales y las fuentes reales de Vosk.
 - ✅ El verificador del compilador de Compose no encontró errores en la interfaz.
 - ✅ Cada función de Compose y AndroidX usada se contrastó con los archivos de firmas oficiales de AndroidX.
-- ✅ 17 pruebas ejecutadas y en verde sobre la lógica más frágil: reconstrucción del streaming, partición de frases, frase de activación, fechas (`./gradlew test`).
+- ✅ 30 pruebas ejecutadas y en verde sobre la lógica más frágil: reconstrucción del streaming, partición de frases, frase de activación, fechas, y en Work: hablantes de Deepgram, sugerencias, resumen, buzón del Mac y quién eres (`./gradlew test`).
+- ✅ El buzón del Mac se probó con `curl` real: token, subida de 300 KB y pedido de screenshot en espera.
 - ✅ El formato de la API de Claude (modelos, pensamiento, herramientas web, MCP, caché) se revisó contra la documentación vigente.
 
 Lo que **solo se puede comprobar en tu celular**:
 
 - ⚠️ Las llamadas al SDK de Meta se escribieron siguiendo su ejemplo oficial, pero no se compilaron contra el SDK. Lo más incierto es la batería de las gafas (`Gafas.kt`, `batteryLevel`): si Gradle se queja ahí, borra ese bloque y lo demás no se afecta.
 - ⚠️ Nada se ha ejecutado en un dispositivo: audio por Bluetooth, tiempos reales y aspecto visual están sin probar.
+- ⚠️ Work: la conexión real con Deepgram no se probó (no hay red hacia ellos desde donde se construyó). Si rechaza algún parámetro, la app reintenta sola con menos opciones; **Ajustes → Diagnóstico** lo muestra.
 - ⚠️ No pude confirmar que "claudio" esté en el diccionario del modelo de voz. Por eso la frase por defecto incluye el respaldo *"oye asistente"*.
 
 Si algo falla, **Ajustes → Diagnóstico** muestra qué hizo la app y cuánto tardó cada paso.

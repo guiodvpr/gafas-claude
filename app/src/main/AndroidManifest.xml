@@ -80,6 +80,34 @@
             </intent-filter>
         </activity>
 
+        <!-- "Compartir" una imagen (un screenshot, por ejemplo) hacia Work -->
+        <activity
+            android:name=".CompartirActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Work · Claude"
+            android:noHistory="true"
+            android:taskAffinity="dev.david.gafas.compartir"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- La reunión en curso: micrófono abierto con la pantalla apagada -->
+        <service
+            android:name=".servicio.ReunionService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <service
             android:name=".servicio.AsistenteService"
             android:exported="false"

@@ -66,6 +66,7 @@ class Acciones(
 
 enum class Pestana(val titulo: String, val glifo: Glifo) {
     INICIO("Inicio", Glifo.ORBE),
+    WORK("Work", Glifo.WORK),
     CHAT("Chat", Glifo.CHAT),
     CAPACIDADES("Capacidades", Glifo.CAPACIDADES),
     AJUSTES("Ajustes", Glifo.AJUSTES),

@@ -127,6 +127,50 @@ class Ajustes private constructor(context: Context) {
         get() = texto("instrucciones", "")
         set(valor) = guardar { putString("instrucciones", valor.trim()) }
 
+    // ---- Work ----
+    /** Llave de Deepgram: transcribe en vivo y separa quién habla. */
+    var deepgramKey: String
+        get() = secreto("deepgram_key")
+        set(valor) = guardarSecreto("deepgram_key", valor)
+
+    /** "multi" = español e inglés mezclados; o un idioma fijo ("es", "en"). */
+    var workIdioma: String
+        get() = texto("work_idioma", "multi")
+        set(valor) = guardar { putString("work_idioma", valor) }
+
+    /** Sugerir respuesta sola cuando alguien te pregunta algo. */
+    var workAutoSugerir: Boolean
+        get() = prefs.getBoolean("work_auto", true)
+        set(valor) = guardar { putBoolean("work_auto", valor) }
+
+    /** false = Rápido (Haiku); true = Preciso (Sonnet). */
+    var workSugerenciasPrecisas: Boolean
+        get() = prefs.getBoolean("work_preciso", false)
+        set(valor) = guardar { putBoolean("work_preciso", valor) }
+
+    /** Al llegar una imagen, analizarla sola con el contexto de la reunión. */
+    var workOrientarAlCapturar: Boolean
+        get() = prefs.getBoolean("work_orientar", true)
+        set(valor) = guardar { putBoolean("work_orientar", valor) }
+
+    /** Recibir capturas del Mac por la red local (Wi-Fi). */
+    var workRecibirMac: Boolean
+        get() = prefs.getBoolean("work_mac", false)
+        set(valor) = guardar { putBoolean("work_mac", valor) }
+
+    /** Contraseña que el Mac manda con cada captura. Se genera sola. */
+    val workTokenMac: String
+        get() = secreto("work_token").ifBlank {
+            val nuevo = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+            guardarSecreto("work_token", nuevo)
+            nuevo
+        }
+
+    /** De dónde se escucha la reunión: las gafas o el micrófono del celular sobre la mesa. */
+    var workMicCelular: Boolean
+        get() = prefs.getBoolean("work_mic_celular", false)
+        set(valor) = guardar { putBoolean("work_mic_celular", valor) }
+
     // ---- Capacidades ----
     fun capacidadActiva(id: String, porDefecto: Boolean): Boolean = prefs.getBoolean("cap_$id", porDefecto)
 

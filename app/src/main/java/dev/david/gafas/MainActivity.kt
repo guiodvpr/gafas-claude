@@ -1,11 +1,15 @@
 package dev.david.gafas
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,12 +46,16 @@ import dev.david.gafas.nucleo.Ajustes
 import dev.david.gafas.nucleo.Diario
 import dev.david.gafas.nucleo.Estado
 import dev.david.gafas.servicio.AsistenteService
+import dev.david.gafas.servicio.ReunionService
+import dev.david.gafas.trabajo.Work
 import dev.david.gafas.ui.Acciones
+import dev.david.gafas.ui.AccionesWork
 import dev.david.gafas.ui.Icono
 import dev.david.gafas.ui.PantallaAjustes
 import dev.david.gafas.ui.PantallaCapacidades
 import dev.david.gafas.ui.PantallaChat
 import dev.david.gafas.ui.PantallaInicio
+import dev.david.gafas.ui.PantallaWork
 import dev.david.gafas.ui.Pendiente
 import dev.david.gafas.ui.Pestana
 import dev.david.gafas.ui.Tema
@@ -65,6 +73,13 @@ class MainActivity : ComponentActivity() {
     private var refresco = mutableIntStateOf(0)
     private var pestana = mutableStateOf(Pestana.INICIO)
     private var iniciarAlConceder = false
+    private var reunionAlConceder = false
+    private lateinit var accionesWork: AccionesWork
+
+    // El selector de fotos de Android: no pide permiso de galería, solo ve lo que eliges
+    private val elegirFoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { Work.recibirUri(it) }
+    }
 
     private val permisosAndroid = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refresco.intValue++
@@ -73,6 +88,10 @@ class MainActivity : ComponentActivity() {
         if (iniciarAlConceder) {
             iniciarAlConceder = false
             if (tiene(Manifest.permission.RECORD_AUDIO)) iniciar() else Estado.avisar("Sin permiso de micrófono no puedo escucharte")
+        }
+        if (reunionAlConceder) {
+            reunionAlConceder = false
+            if (tiene(Manifest.permission.RECORD_AUDIO)) empezarReunion() else Estado.avisar("Sin permiso de micrófono no puedo escuchar la reunión")
         }
     }
 
@@ -120,7 +139,44 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
+        accionesWork = AccionesWork(
+            empezar = ::empezarReunion,
+            pausar = { ReunionService.enviar(this, ReunionService.ACCION_PAUSAR) },
+            terminar = { ReunionService.enviar(this, ReunionService.ACCION_TERMINAR) },
+            elegirScreenshot = { elegirFoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            copiar = { texto ->
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Work", texto))
+                Estado.avisar("Copiado")
+            },
+            compartir = { texto ->
+                val enviar = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto)
+                startActivity(Intent.createChooser(enviar, "Compartir resumen"))
+            },
+        )
+        Work.iniciar(this)
+        abrirPestanaPedida(intent)
         setContent { Tema { Aplicacion(acciones) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        abrirPestanaPedida(intent)
+    }
+
+    /** La notificación de la reunión y "Compartir" abren directo en Work. */
+    private fun abrirPestanaPedida(intent: Intent?) {
+        val pedida = intent?.getStringExtra(EXTRA_PESTANA) ?: return
+        Pestana.entries.firstOrNull { it.name == pedida }?.let { pestana.value = it }
+    }
+
+    private fun empezarReunion() {
+        when {
+            !tiene(Manifest.permission.RECORD_AUDIO) -> {
+                reunionAlConceder = true
+                pedirBasicos()
+            }
+            else -> ReunionService.empezar(this)
+        }
     }
 
     override fun onResume() {
@@ -196,6 +252,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (actual) {
                         Pestana.INICIO -> PantallaInicio(acciones, pendientes, remember(version) { ajustes.modoParcial })
+                        Pestana.WORK -> PantallaWork(accionesWork, ajustes)
                         Pestana.CHAT -> PantallaChat()
                         Pestana.CAPACIDADES -> PantallaCapacidades(catalogo, ajustes, acciones, marca)
                         Pestana.AJUSTES -> PantallaAjustes(ajustes)
@@ -234,8 +291,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private companion object {
-        val PERMISOS_BASICOS = arrayOf(
+    companion object {
+        /** Nombre de la pestaña que se abre al llegar (por ejemplo "WORK"). */
+        const val EXTRA_PESTANA = "pestana"
+
+        private val PERMISOS_BASICOS = arrayOf(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.BLUETOOTH_CONNECT,
             Manifest.permission.POST_NOTIFICATIONS,

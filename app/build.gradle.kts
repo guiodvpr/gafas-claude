@@ -71,6 +71,9 @@ dependencies {
     implementation("com.alphacephei:vosk-android:${libs.versions.vosk.get()}@aar")
     implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
 
+    // OkHttp: WebSocket para la transcripción en vivo (Deepgram) en Work
+    implementation(libs.okhttp)
+
     // Pruebas de la lógica pura: ./gradlew test
     testImplementation(libs.junit)
     testImplementation(libs.json)
