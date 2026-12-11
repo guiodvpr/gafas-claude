@@ -451,7 +451,7 @@ private fun EditorPerfil(perfil: PerfilTrabajo, puedeBorrar: Boolean) {
         Campo(
             terminos,
             "Palabras clave",
-            ayuda = "Nombres, productos y siglas separados por coma (Meena, Hours Plus, Playwright). Así la transcripción los escribe bien.",
+            ayuda = "Nombres, productos y siglas separados por coma (Ana, Jira, Playwright). Así la transcripción los escribe bien.",
             unaLinea = false,
         ) { terminos = it }
         Spacer(Modifier.height(12.dp))

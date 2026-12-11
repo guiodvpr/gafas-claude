@@ -9,7 +9,7 @@ import org.json.JSONObject
 
 /**
  * Un contexto de trabajo: lo que Claude necesita saber para ayudarte en ese frente.
- * Puedes tener varios (Cast & Crew, Bancolombia…) y uno activo.
+ * Puedes tener varios (un cliente, otro proyecto…) y uno activo.
  */
 data class PerfilTrabajo(val id: Int, val nombre: String, val texto: String, val terminos: String)
 

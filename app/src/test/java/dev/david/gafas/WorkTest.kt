@@ -54,13 +54,13 @@ class WorkTest {
     }
 
     @Test fun laDireccionPideHablantesYTerminos() {
-        val nueva = Deepgram.direccion("multi", listOf("Hours Plus"))
+        val nueva = Deepgram.direccion("multi", listOf("Release Train"))
         assertTrue("diarize_model=latest" in nueva)
         assertTrue("language=multi" in nueva)
-        assertTrue("keyterm=Hours+Plus" in nueva)
+        assertTrue("keyterm=Release+Train" in nueva)
         assertFalse("language_hint" in Deepgram.direccion("es", emptyList()))
         // Si Deepgram rechaza parámetros, se va quitando lo opcional pero nunca los hablantes
-        val compatible = Deepgram.direccion("multi", listOf("Hours Plus"), compatibilidad = 3)
+        val compatible = Deepgram.direccion("multi", listOf("Release Train"), compatibilidad = 3)
         assertTrue("diarize=true" in compatible)
         assertFalse("keyterm" in compatible)
         assertFalse("language_hint" in compatible)

@@ -67,7 +67,7 @@ object SesionTrabajo {
     val sugerencia = MutableStateFlow<Sugerencia?>(null)
     val orientacion = MutableStateFlow<Orientacion?>(null)
 
-    /** Nombres que les pusiste a los hablantes (0 → "Meena"). */
+    /** Nombres que les pusiste a los hablantes (0 → "Ana"). */
     val nombres = MutableStateFlow<Map<Int, String>>(emptyMap())
 
     /** Cuál hablante eres tú. Se adivina por el volumen (tu voz suena más fuerte en las gafas) o lo marcas tú. */
