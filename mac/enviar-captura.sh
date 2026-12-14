@@ -13,6 +13,9 @@
 #   ./enviar-captura.sh escuchar                   se queda esperando: el botón
 #                                                  "Screenshot" del celular dispara la captura
 #   ./enviar-captura.sh probar                     revisa que el celular responda
+#   ./enviar-captura.sh contexto <archivos o carpetas>
+#                                                  manda .md, textos, PDF, imágenes y videos
+#                                                  a la biblioteca del contexto activo en Work
 #
 # Atajo de teclado: app Atajos → nuevo atajo → "Ejecutar script de shell" con la ruta
 # de este archivo (y "area" si quieres) → Detalles → "Añadir atajo de teclado".
@@ -65,7 +68,53 @@ capturar_y_mandar() {
   fi
 }
 
+tipo_de() {
+  case "$(printf '%s' "${1##*.}" | tr '[:upper:]' '[:lower:]')" in
+    md|markdown) echo "text/markdown" ;;
+    txt|log) echo "text/plain" ;;
+    csv) echo "text/csv" ;;
+    json) echo "application/json" ;;
+    yaml|yml) echo "text/yaml" ;;
+    html) echo "text/html" ;;
+    pdf) echo "application/pdf" ;;
+    png) echo "image/png" ;;
+    jpg|jpeg) echo "image/jpeg" ;;
+    heic) echo "image/heic" ;;
+    webp) echo "image/webp" ;;
+    mp4|m4v) echo "video/mp4" ;;
+    mov) echo "video/quicktime" ;;
+    *) echo "" ;;
+  esac
+}
+
+mandar_contexto() {
+  local archivo="$1" tipo nombre respuesta tamano
+  tipo="$(tipo_de "$archivo")"
+  [ -z "$tipo" ] && return 0
+  tamano=$(stat -f%z "$archivo" 2>/dev/null || stat -c%s "$archivo")
+  if [ "$tamano" -gt 83886080 ]; then
+    echo "  ✗ $(basename "$archivo"): pesa más de 80 MB. Pásalo al celular y usa 'Agregar archivos'."
+    return 0
+  fi
+  nombre="$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$(basename "$archivo")" 2>/dev/null || basename "$archivo")"
+  respuesta="$(curl -s -m 300 -H "X-Token: $GAFAS_TOKEN" -H "X-Nombre: $nombre" -H "Content-Type: $tipo" --data-binary @"$archivo" "$BASE/contexto")"
+  if [ "$respuesta" = "Recibido" ]; then echo "  ✓ $(basename "$archivo")"; else echo "  ✗ $(basename "$archivo") (${respuesta:-sin respuesta})"; fi
+}
+
 case "${1:-pantalla}" in
+  contexto)
+    shift
+    [ $# -eq 0 ] && { echo "Uso: $0 contexto <archivos o carpetas>"; exit 1; }
+    echo "Mandando a la biblioteca de Work…"
+    for ruta in "$@"; do
+      if [ -d "$ruta" ]; then
+        find "$ruta" -type f ! -name '.*' | sort | while read -r f; do mandar_contexto "$f"; done
+      elif [ -f "$ruta" ]; then
+        mandar_contexto "$ruta"
+      fi
+    done
+    echo "Listo. En el celular: Work → Memoria → Archivos de este contexto."
+    ;;
   probar)
     if [ "$(curl -s -m 5 -H "X-Token: $GAFAS_TOKEN" "$BASE/estado")" = "ok" ]; then
       echo "El celular responde en $BASE"
@@ -87,5 +136,5 @@ case "${1:-pantalla}" in
     done
     ;;
   area|ventana|pantalla) capturar_y_mandar "${1:-pantalla}" ;;
-  *) echo "Opciones: configurar, probar, escuchar, area, ventana (o nada: pantalla completa)"; exit 1 ;;
+  *) echo "Opciones: configurar, probar, escuchar, area, ventana, contexto (o nada: pantalla completa)"; exit 1 ;;
 esac

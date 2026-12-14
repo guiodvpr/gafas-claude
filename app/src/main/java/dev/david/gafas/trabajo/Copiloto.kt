@@ -2,7 +2,9 @@ package dev.david.gafas.trabajo
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import dev.david.gafas.datos.Biblioteca
 import dev.david.gafas.datos.MemoriaTrabajo
+import dev.david.gafas.datos.TipoDoc
 import dev.david.gafas.herramientas.Resultado
 import dev.david.gafas.ia.ClaudeApi
 import dev.david.gafas.ia.Ensamblador
@@ -38,7 +40,15 @@ class Copiloto(private val ajustes: Ajustes) {
      */
     suspend fun sugerir(motivo: String, escrito: String?, alActualizar: (Sugerencia) -> Unit): Sugerencia {
         val idioma = idiomaDeRespuesta(motivo, escrito)
+        // Solo lo de la biblioteca que tiene que ver con lo que se habla: todo entero la haría lenta
+        val consulta = (escrito ?: motivo) + "\n" + SesionTrabajo.transcripcion(minutos = 2).takeLast(1_500)
+        val pertinente = Contexto.relevantes(pedazosBiblioteca(), consulta, presupuesto = 5_000)
         val pedido = buildString {
+            if (pertinente.isNotEmpty()) {
+                appendLine("<biblioteca_pertinente>")
+                appendLine(Contexto.formatear(pertinente))
+                appendLine("</biblioteca_pertinente>")
+            }
             appendLine("<reunion>")
             appendLine(SesionTrabajo.transcripcion().ifBlank { "(todavía no se ha dicho nada)" })
             appendLine("</reunion>")
@@ -106,6 +116,15 @@ class Copiloto(private val ajustes: Ajustes) {
      */
     suspend fun consultar(imagenes: List<Imagen>, pregunta: String, alActualizar: (String) -> Unit): String {
         val contenido = JSONArray()
+        // Primero las imágenes de la biblioteca (siempre las mismas: quedan en caché), luego las de la reunión
+        val deBiblioteca = imagenesBiblioteca(maximo = 6)
+        deBiblioteca.forEachIndexed { i, (nombre, bloqueImagen) ->
+            contenido.put(texto("Imagen de la biblioteca: $nombre"))
+            if (i == deBiblioteca.lastIndex) {
+                bloqueImagen.put("cache_control", JSONObject().put("type", "ephemeral").put("ttl", "1h"))
+            }
+            contenido.put(bloqueImagen)
+        }
         imagenes.takeLast(3).forEach { imagen -> bloque(imagen)?.let { contenido.put(it) } }
         contenido.put(
             texto(
@@ -131,7 +150,7 @@ class Copiloto(private val ajustes: Ajustes) {
             modelo = Ajustes.MODELO_EQUILIBRADO,
             esfuerzo = if (imagenes.isEmpty()) "low" else "medium",
             maxTokens = 4_000,
-            sistema = sistema(MODO_CONSULTA),
+            sistema = sistema(MODO_CONSULTA, conBiblioteca = true),
             contenido = contenido,
         ) { trozo ->
             escrita.append(trozo)
@@ -191,7 +210,8 @@ class Copiloto(private val ajustes: Ajustes) {
                     "system",
                     JSONArray().put(
                         JSONObject().put("type", "text").put("text", sistema)
-                            .put("cache_control", JSONObject().put("type", "ephemeral")),
+                            // 1 hora: una reunión dura más que los 5 minutos de la caché normal
+                            .put("cache_control", JSONObject().put("type", "ephemeral").put("ttl", "1h")),
                     ),
                 )
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contenido)))
@@ -228,7 +248,7 @@ class Copiloto(private val ajustes: Ajustes) {
         }
     }
 
-    private fun sistema(modo: String): String = buildString {
+    private fun sistema(modo: String, conBiblioteca: Boolean = false): String = buildString {
         appendLine(
             """
             Eres el copiloto de trabajo de ${ajustes.nombre.ifBlank { "la persona" }} durante reuniones y su día laboral. Te llega la transcripción en vivo de lo que se habla (con quién lo dijo; "Yo" es la persona a la que ayudas), imágenes que captura (fotos de pantalla con sus gafas, capturas del celular o del computador) y preguntas que te escribe en privado.
@@ -248,6 +268,115 @@ class Copiloto(private val ajustes: Ajustes) {
             appendLine(memoria.texto.take(60_000))
             appendLine("</memoria_laboral>")
         }
+        if (conBiblioteca) {
+            val pedazos = pedazosBiblioteca()
+            val total = pedazos.sumOf { it.texto.length }
+            // Si cabe, va toda (y queda en caché); si no, lo más relacionado con la reunión
+            val elegidos = if (total <= PRESUPUESTO_BIBLIOTECA) {
+                pedazos
+            } else {
+                Contexto.relevantes(pedazos, SesionTrabajo.transcripcion(minutos = 10), PRESUPUESTO_BIBLIOTECA)
+            }
+            if (elegidos.isNotEmpty()) {
+                appendLine()
+                appendLine("<biblioteca>")
+                appendLine(Contexto.formatear(elegidos))
+                appendLine("</biblioteca>")
+            }
+        }
+    }
+
+    /** Todos los textos de la biblioteca del contexto activo, partidos en pedazos. */
+    private fun pedazosBiblioteca(): List<Contexto.Pedazo> {
+        val perfil = MemoriaTrabajo.activo()?.id ?: return emptyList()
+        return Biblioteca.de(perfil)
+            .filter { it.estado == null && !it.fallo }
+            .flatMap { doc -> Contexto.partir(doc.nombre, Biblioteca.texto(doc)) }
+    }
+
+    /** Las imágenes de la biblioteca del contexto activo, listas para Claude. */
+    private fun imagenesBiblioteca(maximo: Int): List<Pair<String, JSONObject>> {
+        val perfil = MemoriaTrabajo.activo()?.id ?: return emptyList()
+        return Biblioteca.de(perfil)
+            .filter { it.tipo == TipoDoc.IMAGEN && it.rutaImagen != null && !it.fallo }
+            .take(maximo)
+            .mapNotNull { doc ->
+                runCatching {
+                    doc.nombre to Resultado.bloqueImagen(Base64.encodeToString(File(doc.rutaImagen!!).readBytes(), Base64.NO_WRAP))
+                }.getOrNull()
+            }
+    }
+
+    // ───────────────────────── Preparar la biblioteca ─────────────────────────
+
+    /** Ficha de una imagen de la biblioteca: así se puede encontrar por tema aunque Claude no la vea. */
+    suspend fun describirImagen(nombre: String, jpeg: ByteArray): String = completar(
+        contenido = JSONArray()
+            .put(Resultado.bloqueImagen(Base64.encodeToString(jpeg, Base64.NO_WRAP)))
+            .put(
+                texto(
+                    "Esta imagen es parte del material de trabajo (archivo \"$nombre\"). Escribe una ficha de 3 a 8 líneas: " +
+                        "qué es y qué muestra en detalle (textos, nombres, cifras, componentes, flujos). Copia textos importantes tal cual. Sin introducción.",
+                ),
+            ),
+        maxTokens = 1_200,
+    )
+
+    /** Un PDF pasado a markdown, una sola vez al cargarlo. */
+    suspend fun convertirPdf(nombre: String, pdf: ByteArray): String = completar(
+        contenido = JSONArray()
+            .put(
+                JSONObject().put("type", "document").put(
+                    "source",
+                    JSONObject().put("type", "base64").put("media_type", "application/pdf")
+                        .put("data", Base64.encodeToString(pdf, Base64.NO_WRAP)),
+                ),
+            )
+            .put(
+                texto(
+                    "Convierte este PDF (\"$nombre\") a markdown fiel y completo: todo el texto, las tablas como tablas de markdown " +
+                        "y cada figura descrita en una línea. No resumas ni comentes. Si es muy largo, prioriza el contenido sobre el formato.",
+                ),
+            ),
+        maxTokens = 16_000,
+    )
+
+    /** Notas de un video a partir de su transcripción y unos cuadros. */
+    suspend fun digerirVideo(nombre: String, transcripcion: String, cuadros: List<Pair<Long, ByteArray>>): String {
+        val contenido = JSONArray()
+        cuadros.forEach { (ms, jpeg) ->
+            contenido.put(texto("Cuadro en ${Contexto.tiempo(ms)}"))
+            contenido.put(Resultado.bloqueImagen(Base64.encodeToString(jpeg, Base64.NO_WRAP)))
+        }
+        contenido.put(
+            texto(
+                buildString {
+                    appendLine("Video: \"$nombre\".")
+                    appendLine("<transcripcion>")
+                    appendLine(transcripcion.ifBlank { "(sin audio o sin voz)" }.take(120_000))
+                    appendLine("</transcripcion>")
+                    appendLine(
+                        "Escribe notas en markdown para usar como contexto de trabajo: un resumen de 3 a 5 líneas; los puntos clave; " +
+                            "decisiones y pendientes si los hay; nombres, productos y términos que aparecen; qué se ve en pantalla en los cuadros " +
+                            "(interfaces, diagramas, código, datos) con detalle; y si es un tutorial, los pasos. Usa títulos ##. Sin introducción.",
+                    )
+                },
+            ),
+        )
+        return completar(contenido, maxTokens = 6_000, esfuerzo = "medium")
+    }
+
+    /** Una llamada sin streaming visible: devuelve el texto completo. */
+    private suspend fun completar(contenido: JSONArray, maxTokens: Int, esfuerzo: String = "low"): String {
+        val escrita = StringBuilder()
+        transmitir(
+            modelo = Ajustes.MODELO_EQUILIBRADO,
+            esfuerzo = esfuerzo,
+            maxTokens = maxTokens,
+            sistema = "Preparas material de contexto de trabajo para un copiloto de reuniones. Escribe en español, salvo los textos que copies tal cual.",
+            contenido = contenido,
+        ) { escrita.append(it) }
+        return escrita.toString().trim()
     }
 
     /** Las imágenes de los últimos [minutos], de la más reciente hacia atrás. */
@@ -263,6 +392,9 @@ class Copiloto(private val ajustes: Ajustes) {
     private fun texto(contenido: String) = JSONObject().put("type", "text").put("text", contenido)
 
     companion object {
+        /** Cuánto de la biblioteca cabe entero en Orientar y preguntas (~40 mil tokens). */
+        private const val PRESUPUESTO_BIBLIOTECA = 160_000
+
         /** 1568 px es lo máximo que Claude aprovecha; más grande solo pesa más. */
         private const val LADO = 1568
 

@@ -1,6 +1,10 @@
 package dev.david.gafas.trabajo
 
 import dev.david.gafas.nucleo.Diario
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -166,6 +170,68 @@ class Deepgram(
             append("&endpointing=300&utterance_end_ms=1000&vad_events=true")
             // Palabras propias de tu trabajo (nombres, productos) para que las escriba bien
             if (compatibilidad < 2) terminos.take(40).forEach { append("&keyterm=").append(java.net.URLEncoder.encode(it, "UTF-8")) }
+        }
+
+        /**
+         * Transcribe un archivo completo (el audio de un video de la biblioteca), de una sola vez.
+         * Devuelve líneas "[m:ss] Persona N: texto".
+         */
+        fun transcribirArchivo(llave: String, archivo: File, tipo: String, idioma: String): String {
+            var diarizar = true
+            while (true) {
+                val direccion = buildString {
+                    append("https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&punctuate=true&utterances=true")
+                    append("&language=").append(idioma)
+                    if (diarizar) append("&diarize=true")
+                }
+                val conexion = (URL(direccion).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15_000
+                    readTimeout = 300_000 // una hora de audio puede tardar un rato
+                    doOutput = true
+                    setRequestProperty("Authorization", "Token $llave")
+                    setRequestProperty("Content-Type", tipo)
+                    setFixedLengthStreamingMode(archivo.length())
+                }
+                try {
+                    archivo.inputStream().use { entrada -> conexion.outputStream.use { entrada.copyTo(it, 64 * 1024) } }
+                    val codigo = conexion.responseCode
+                    if (codigo == 400 && diarizar) {
+                        diarizar = false
+                        continue
+                    }
+                    if (codigo !in 200..299) {
+                        val detalle = runCatching { conexion.errorStream?.bufferedReader()?.readText() }.getOrNull().orEmpty()
+                        throw IOException(
+                            when (codigo) {
+                                401, 403 -> "La llave de Deepgram no es válida."
+                                402 -> "La cuenta de Deepgram no tiene saldo."
+                                else -> "Deepgram respondió $codigo: ${detalle.take(200)}"
+                            },
+                        )
+                    }
+                    return leerArchivo(conexion.inputStream.bufferedReader().readText())
+                } finally {
+                    conexion.disconnect()
+                }
+            }
+        }
+
+        /** Lee la respuesta de una transcripción de archivo. Lógica pura, con pruebas. */
+        fun leerArchivo(json: String): String {
+            val resultados = runCatching { JSONObject(json) }.getOrNull()?.optJSONObject("results") ?: return ""
+            val frases = resultados.optJSONArray("utterances")
+            if (frases != null && frases.length() > 0) {
+                return (0 until frases.length()).mapNotNull { i ->
+                    val frase = frases.optJSONObject(i) ?: return@mapNotNull null
+                    val texto = frase.optString("transcript").trim()
+                    if (texto.isEmpty()) return@mapNotNull null
+                    val quien = if (frase.has("speaker")) "Persona ${frase.optInt("speaker") + 1}: " else ""
+                    "[${Contexto.tiempo((frase.optDouble("start", 0.0) * 1000).toLong())}] $quien$texto"
+                }.joinToString("\n")
+            }
+            return resultados.optJSONArray("channels")?.optJSONObject(0)?.optJSONArray("alternatives")
+                ?.optJSONObject(0)?.optString("transcript").orEmpty().trim()
         }
 
         /**

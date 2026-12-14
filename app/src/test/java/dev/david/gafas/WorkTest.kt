@@ -1,6 +1,9 @@
 package dev.david.gafas
 
+import dev.david.gafas.datos.TipoDoc
+import dev.david.gafas.trabajo.Contexto
 import dev.david.gafas.trabajo.Copiloto
+import dev.david.gafas.trabajo.Importador
 import dev.david.gafas.trabajo.Deepgram
 import dev.david.gafas.trabajo.Idioma
 import dev.david.gafas.trabajo.ServidorCapturas
@@ -154,5 +157,50 @@ class WorkTest {
         assertEquals(Idioma.INGLES, Idioma.detectar("What’s the status on that ticket?"))
         assertEquals(Idioma.ESPANOL, Idioma.detectar("¿Cómo vamos con el bug de login?"))
         assertNull(Idioma.detectar("ok perfecto"))
+    }
+
+    // ── Biblioteca ──
+
+    private val arquitectura = """
+        # Arquitectura
+        El servicio de nómina corre en Kubernetes con tres réplicas.
+
+        ## Pagos
+        Los pagos se procesan con Stripe cada viernes. El reporte de horas lo aprueba el supervisor.
+
+        ## Pruebas
+        Usamos Playwright para las pruebas de extremo a extremo y Jira para los tickets.
+    """.trimIndent()
+
+    @Test fun laBibliotecaTraeSoloLoPertinente() {
+        val pedazos = Contexto.partir("arquitectura.md", arquitectura, tamano = 120)
+        assertEquals(3, pedazos.size)
+        val r = Contexto.relevantes(pedazos, "how do we run the playwright tests in kubernetes?", 1_000)
+        assertTrue(r.any { "Playwright" in it.texto } && r.any { "Kubernetes" in it.texto })
+        assertTrue(r.none { "Stripe" in it.texto })
+        assertTrue(Contexto.relevantes(pedazos, "hola qué tal", 1_000).isEmpty())
+        assertTrue(Contexto.relevantes(pedazos, "playwright kubernetes stripe", 130).sumOf { it.texto.length } <= 130)
+    }
+
+    @Test fun reconoceLosTiposDeArchivo() {
+        assertEquals(TipoDoc.TEXTO, Importador.tipoDe("notas.md", "application/octet-stream"))
+        assertEquals(TipoDoc.PDF, Importador.tipoDe("spec.PDF", null))
+        assertEquals(TipoDoc.VIDEO, Importador.tipoDe("demo.mov", "video/quicktime"))
+        assertEquals(TipoDoc.IMAGEN, Importador.tipoDe("flujo.png", "image/png"))
+        assertNull(Importador.tipoDe("x.zip", "application/zip"))
+    }
+
+    @Test fun leeLaTranscripcionDeUnVideo() {
+        val json = """{"results":{"channels":[{"alternatives":[{"transcript":"hola a todos"}]}],"utterances":[{"start":1.2,"end":3,"transcript":"Hola a todos.","speaker":0},{"start":65.0,"end":67,"transcript":"Gracias.","speaker":1}]}}"""
+        assertEquals("[0:01] Persona 1: Hola a todos.\n[1:05] Persona 2: Gracias.", Deepgram.leerArchivo(json))
+        assertEquals("1:02:05", Contexto.tiempo(3_725_000))
+    }
+
+    @Test fun elBuzonDejaArchivosMasGrandesParaLaBiblioteca() {
+        val contexto = "POST /contexto HTTP/1.1\r\nX-Nombre: notas%20finales.md\r\nContent-Length: 300\r\n\r\n".toByteArray() + ByteArray(300)
+        val p = ServidorCapturas.leerPeticion(ByteArrayInputStream(contexto)) { if (it == "/contexto") 1_000 else 100 }
+        assertEquals(300, p!!.cuerpo.size)
+        val captura = "POST /captura HTTP/1.1\r\nContent-Length: 300\r\n\r\n".toByteArray() + ByteArray(300)
+        assertNull(ServidorCapturas.leerPeticion(ByteArrayInputStream(captura)) { if (it == "/contexto") 1_000 else 100 })
     }
 }

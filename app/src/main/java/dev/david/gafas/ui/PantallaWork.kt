@@ -50,13 +50,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.david.gafas.datos.Biblioteca
+import dev.david.gafas.datos.DocContexto
 import dev.david.gafas.datos.MemoriaTrabajo
 import dev.david.gafas.datos.PerfilTrabajo
 import dev.david.gafas.datos.Reunion
 import dev.david.gafas.datos.Reuniones
 import dev.david.gafas.nucleo.Ajustes
 import dev.david.gafas.trabajo.EstadoReunion
-import dev.david.gafas.trabajo.Imagen
 import dev.david.gafas.trabajo.ServidorCapturas
 import dev.david.gafas.trabajo.SesionTrabajo
 import dev.david.gafas.trabajo.Work
@@ -75,6 +76,8 @@ class AccionesWork(
     val elegirScreenshot: () -> Unit,
     val copiar: (String) -> Unit,
     val compartir: (String) -> Unit,
+    /** Abre el selector de archivos del celular (incluye Drive) para la biblioteca. */
+    val agregarContexto: () -> Unit,
 )
 
 private enum class VistaWork(val titulo: String) { VIVO("En vivo"), MEMORIA("Memoria"), REUNIONES("Reuniones"), AJUSTES("Ajustes") }
@@ -96,7 +99,7 @@ fun PantallaWork(acciones: AccionesWork, ajustes: Ajustes, modifier: Modifier = 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (vista) {
                 VistaWork.VIVO -> EnVivo(acciones, ajustes)
-                VistaWork.MEMORIA -> VistaMemoria()
+                VistaWork.MEMORIA -> VistaMemoria(acciones.agregarContexto)
                 VistaWork.REUNIONES -> VistaReuniones(acciones)
                 VistaWork.AJUSTES -> AjustesWork(ajustes, acciones)
             }
@@ -194,7 +197,7 @@ private fun EnVivo(acciones: AccionesWork, ajustes: Ajustes) {
         orientacion?.let { o ->
             Tarjeta(Modifier.padding(top = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    o.imagenes.lastOrNull()?.let { Miniatura(it, Modifier.size(40.dp)) }
+                    o.imagenes.lastOrNull()?.let { Miniatura(it.ruta, "Imagen de ${it.origen.etiqueta}", Modifier.size(40.dp)) }
                     if (o.imagenes.isNotEmpty()) Spacer(Modifier.width(10.dp))
                     Text(
                         o.pregunta.ifBlank { if (o.imagenes.isEmpty()) "Orientación" else "Orientación visual · ${o.imagenes.last().origen.etiqueta}" },
@@ -393,27 +396,27 @@ private fun colorDe(estado: EstadoReunion): Color = when (estado) {
 }
 
 @Composable
-private fun Miniatura(imagen: Imagen, modifier: Modifier) {
-    val foto by produceState<ImageBitmap?>(initialValue = null, imagen.ruta) {
+private fun Miniatura(ruta: String, descripcion: String, modifier: Modifier) {
+    val foto by produceState<ImageBitmap?>(initialValue = null, ruta) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val limites = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(imagen.ruta, limites)
+                BitmapFactory.decodeFile(ruta, limites)
                 var muestreo = 1
                 while (maxOf(limites.outWidth, limites.outHeight) / (muestreo * 2) >= 200) muestreo *= 2
-                BitmapFactory.decodeFile(imagen.ruta, BitmapFactory.Options().apply { inSampleSize = muestreo })?.asImageBitmap()
+                BitmapFactory.decodeFile(ruta, BitmapFactory.Options().apply { inSampleSize = muestreo })?.asImageBitmap()
             }.getOrNull()
         }
     }
     Box(modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-        foto?.let { Image(bitmap = it, contentDescription = "Imagen de ${imagen.origen.etiqueta}", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        foto?.let { Image(bitmap = it, contentDescription = descripcion, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }
 
 // ───────────────────────── Memoria laboral ─────────────────────────
 
 @Composable
-private fun VistaMemoria() {
+private fun VistaMemoria(agregar: () -> Unit) {
     val perfiles by MemoriaTrabajo.perfiles.collectAsState()
     val activoId by MemoriaTrabajo.activoId.collectAsState()
     val activo = perfiles.firstOrNull { it.id == activoId } ?: perfiles.firstOrNull()
@@ -432,9 +435,61 @@ private fun VistaMemoria() {
         }
         Spacer(Modifier.height(10.dp))
         activo?.let { EditorPerfil(it, puedeBorrar = perfiles.size > 1) }
+        activo?.let { BibliotecaPerfil(it.id, agregar) }
         Spacer(Modifier.height(24.dp))
     }
 }
+
+@Composable
+private fun BibliotecaPerfil(perfil: Int, agregar: () -> Unit) {
+    val colores = MaterialTheme.colorScheme
+    val todos by Biblioteca.docs.collectAsState()
+    val docs = todos.filter { it.perfil == perfil }
+    TituloSeccion("Archivos de este contexto", Modifier.padding(top = 8.dp))
+    Tarjeta {
+        Text(
+            ".md, textos, PDF, imágenes y videos. Se procesan una vez al cargarlos: los PDF pasan a texto, las imágenes llevan una ficha y los videos quedan como notas con su transcripción.",
+            color = colores.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        docs.forEach { FilaDoc(it) }
+        Spacer(Modifier.height(12.dp))
+        BotonPrincipal("Agregar archivos", alTocar = agregar)
+        Text(
+            "Desde el Mac: ./mac/enviar-captura.sh contexto <archivo o carpeta>",
+            modifier = Modifier.padding(top = 8.dp),
+            color = colores.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
+private fun FilaDoc(doc: DocContexto) {
+    val colores = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        val imagen = doc.rutaImagen
+        if (imagen != null) {
+            Miniatura(imagen, doc.nombre, Modifier.size(36.dp))
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(doc.nombre, color = colores.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                doc.estado ?: "${doc.tipo.etiqueta} · ${tamano(doc.caracteres)}",
+                color = if (doc.fallo) colores.error else colores.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(Modifier.size(32.dp).clip(CircleShape).clickable { Biblioteca.borrar(doc.id) }, contentAlignment = Alignment.Center) {
+            Icono(Glifo.CERRAR, colores.onSurfaceVariant, lado = 16.dp)
+        }
+    }
+}
+
+private fun tamano(caracteres: Int): String = if (caracteres >= 1_000) "${caracteres / 1_000} mil caracteres" else "$caracteres caracteres"
 
 @Composable
 private fun EditorPerfil(perfil: PerfilTrabajo, puedeBorrar: Boolean) {

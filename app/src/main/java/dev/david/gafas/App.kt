@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import dev.david.gafas.datos.Historial
+import dev.david.gafas.datos.Biblioteca
 import dev.david.gafas.datos.Memoria
 import dev.david.gafas.datos.MemoriaTrabajo
 import dev.david.gafas.datos.Notas
@@ -21,6 +22,7 @@ class App : Application() {
         Notas.iniciar(this)
         Recordatorios.iniciar(this)
         MemoriaTrabajo.iniciar(this)
+        Biblioteca.iniciar(this)
         Reuniones.iniciar(this)
         Work.iniciar(this)
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {

@@ -65,6 +65,7 @@ object MemoriaTrabajo {
         if (perfiles.value.size <= 1) return
         perfiles.update { lista -> lista.filterNot { it.id == id } }
         if (activoId.value == id) activoId.value = perfiles.value.first().id
+        Biblioteca.borrarDe(id)
         persistir()
     }
 
@@ -172,6 +173,122 @@ object Reuniones {
                     .put("compromisos", JSONArray(r.compromisos))
                     .put("glosario", JSONArray().apply { r.glosario.forEach { (t, d) -> put(JSONObject().put("termino", t).put("definicion", d)) } })
                     .put("participantes", JSONArray(r.participantes)),
+            )
+        }
+        almacen?.guardar(arreglo)
+    }
+}
+
+/** Qué es cada archivo de la biblioteca. */
+enum class TipoDoc(val etiqueta: String) { TEXTO("Texto"), PDF("PDF"), IMAGEN("Imagen"), VIDEO("Video") }
+
+/**
+ * Un archivo de la biblioteca de un contexto. Todo termina siendo texto que Claude puede leer:
+ * los PDF se convierten, los videos se resumen y las imágenes llevan una ficha que las describe.
+ */
+data class DocContexto(
+    val id: Long,
+    val perfil: Int,
+    val nombre: String,
+    val tipo: TipoDoc,
+    /** El texto (o la ficha de la imagen). */
+    val rutaTexto: String,
+    /** Solo imágenes: el JPEG. */
+    val rutaImagen: String? = null,
+    val caracteres: Int = 0,
+    /** Mientras se procesa ("Transcribiendo el video…") o si falló. null = listo. */
+    val estado: String? = null,
+    val fallo: Boolean = false,
+)
+
+/** LA BIBLIOTECA: archivos de contexto de cada perfil de trabajo. */
+object Biblioteca {
+    private var almacen: Almacen? = null
+    private var carpeta: java.io.File? = null
+    val docs = MutableStateFlow<List<DocContexto>>(emptyList())
+    private val textos = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
+    fun iniciar(context: Context) {
+        if (almacen != null) return
+        carpeta = java.io.File(context.filesDir, "contexto").apply { mkdirs() }
+        val nuevo = Almacen(context, "biblioteca.json")
+        almacen = nuevo
+        val guardados = nuevo.leer()
+        docs.value = (0 until guardados.length()).mapNotNull { i ->
+            val o = guardados.optJSONObject(i) ?: return@mapNotNull null
+            DocContexto(
+                id = o.optLong("id"),
+                perfil = o.optInt("perfil"),
+                nombre = o.optString("nombre"),
+                tipo = runCatching { TipoDoc.valueOf(o.optString("tipo")) }.getOrDefault(TipoDoc.TEXTO),
+                rutaTexto = o.optString("texto"),
+                rutaImagen = o.optString("imagen").ifBlank { null },
+                caracteres = o.optInt("caracteres"),
+                estado = when {
+                    o.optString("error").isNotBlank() -> o.optString("error")
+                    // Si la app se cerró a mitad de un proceso, ese archivo quedó incompleto
+                    o.optString("estado").isNotBlank() -> "Se interrumpió; vuelve a cargarlo"
+                    else -> null
+                },
+                fallo = o.optString("error").isNotBlank() || o.optString("estado").isNotBlank(),
+            )
+        }
+    }
+
+    fun de(perfil: Int): List<DocContexto> = docs.value.filter { it.perfil == perfil }
+
+    /** Carpeta donde se guardan los archivos de la biblioteca. */
+    fun archivo(nombre: String): java.io.File = java.io.File(carpeta!!, nombre)
+
+    /** Crea la entrada (para mostrarla mientras se procesa) y devuelve su id. */
+    fun reservar(perfil: Int, nombre: String, tipo: TipoDoc, estado: String): DocContexto {
+        val id = System.currentTimeMillis() * 10 + (docs.value.size % 10)
+        val doc = DocContexto(id, perfil, nombre, tipo, rutaTexto = archivo("$id.md").absolutePath, estado = estado)
+        docs.update { it + doc }
+        persistir()
+        return doc
+    }
+
+    fun actualizar(doc: DocContexto) {
+        docs.update { lista -> lista.map { if (it.id == doc.id) doc else it } }
+        persistir()
+    }
+
+    /** Guarda el texto final y marca el archivo como listo. */
+    fun terminar(doc: DocContexto, texto: String, rutaImagen: String? = doc.rutaImagen) {
+        java.io.File(doc.rutaTexto).writeText(texto)
+        textos[doc.id] = texto
+        actualizar(doc.copy(rutaImagen = rutaImagen, caracteres = texto.length, estado = null, fallo = false))
+    }
+
+    fun fallar(doc: DocContexto, mensaje: String) = actualizar(doc.copy(estado = mensaje, fallo = true))
+
+    fun texto(doc: DocContexto): String = textos.getOrPut(doc.id) {
+        runCatching { java.io.File(doc.rutaTexto).readText() }.getOrDefault("")
+    }
+
+    fun borrar(id: Long) {
+        docs.value.firstOrNull { it.id == id }?.let { doc ->
+            java.io.File(doc.rutaTexto).delete()
+            doc.rutaImagen?.let { java.io.File(it).delete() }
+        }
+        textos.remove(id)
+        docs.update { lista -> lista.filterNot { it.id == id } }
+        persistir()
+    }
+
+    /** Al borrar un perfil, se van sus archivos. */
+    fun borrarDe(perfil: Int) = de(perfil).forEach { borrar(it.id) }
+
+    private fun persistir() {
+        val arreglo = JSONArray()
+        docs.value.forEach { d ->
+            arreglo.put(
+                JSONObject()
+                    .put("id", d.id).put("perfil", d.perfil).put("nombre", d.nombre).put("tipo", d.tipo.name)
+                    .put("texto", d.rutaTexto).put("imagen", d.rutaImagen ?: "").put("caracteres", d.caracteres)
+                    .put("estado", if (d.fallo) "" else d.estado ?: "")
+                    .put("error", if (d.fallo) d.estado ?: "Falló" else ""),
             )
         }
         almacen?.guardar(arreglo)

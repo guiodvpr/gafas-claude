@@ -23,6 +23,8 @@ class ServidorCapturas(
     private val token: String,
     private val alRecibir: (ByteArray) -> Unit,
     private val alCambiarConexion: (Boolean) -> Unit = {},
+    /** Un archivo para la biblioteca: nombre, tipo MIME y contenido. */
+    private val alRecibirContexto: (String, String?, ByteArray) -> Unit = { _, _, _ -> },
 ) {
     private var socket: ServerSocket? = null
 
@@ -80,11 +82,21 @@ class ServidorCapturas(
     private fun atender(cliente: Socket) = cliente.use {
         it.soTimeout = 15_000
         val respuesta = runCatching {
-            val peticion = leerPeticion(BufferedInputStream(it.getInputStream()), MAXIMO)
+            // Los archivos de contexto (un video corto, un PDF) pueden pesar más que un screenshot
+            val peticion = leerPeticion(BufferedInputStream(it.getInputStream())) { ruta -> if (ruta == "/contexto") MAXIMO_CONTEXTO else MAXIMO }
             when {
                 peticion == null -> 400 to "Petición inválida"
                 peticion.encabezados["x-token"] != token -> 401 to "Token incorrecto"
                 peticion.metodo == "GET" && peticion.ruta == "/estado" -> 200 to "ok"
+                peticion.metodo == "POST" && peticion.ruta == "/contexto" -> {
+                    val nombre = java.net.URLDecoder.decode(peticion.encabezados["x-nombre"] ?: "archivo", "UTF-8")
+                    if (peticion.cuerpo.isEmpty()) {
+                        400 to "Llegó vacío"
+                    } else {
+                        alRecibirContexto(nombre, peticion.encabezados["content-type"], peticion.cuerpo)
+                        200 to "Recibido"
+                    }
+                }
                 peticion.metodo == "GET" && peticion.ruta == "/pedido" -> {
                     ultimaVisita = System.currentTimeMillis()
                     it.soTimeout = 0
@@ -116,6 +128,7 @@ class ServidorCapturas(
     companion object {
         const val PUERTO = 8787
         private const val MAXIMO = 25 * 1024 * 1024
+        private const val MAXIMO_CONTEXTO = 80 * 1024 * 1024
 
         /** La IP del celular en el Wi-Fi, para escribirla en el script del Mac. */
         fun direccion(): String? = runCatching {
@@ -126,7 +139,10 @@ class ServidorCapturas(
         }.getOrNull()
 
         /** Lee una petición HTTP/1.1 sencilla con Content-Length. Lógica pura, con pruebas. */
-        fun leerPeticion(entrada: InputStream, maximo: Int): Peticion? {
+        fun leerPeticion(entrada: InputStream, maximo: Int): Peticion? = leerPeticion(entrada) { maximo }
+
+        /** Igual, pero el tamaño máximo del cuerpo depende de la ruta. */
+        fun leerPeticion(entrada: InputStream, maximoPara: (String) -> Int): Peticion? {
             val cabecera = ByteArrayOutputStream()
             var ultimos = 0
             while (true) {
@@ -145,7 +161,7 @@ class ServidorCapturas(
                 if (i <= 0) null else linea.substring(0, i).trim().lowercase() to linea.substring(i + 1).trim()
             }.toMap()
             val largo = encabezados["content-length"]?.toIntOrNull() ?: 0
-            if (largo < 0 || largo > maximo) return null
+            if (largo < 0 || largo > maximoPara(primera[1].substringBefore('?'))) return null
             val cuerpo = ByteArray(largo)
             var leidos = 0
             while (leidos < largo) {

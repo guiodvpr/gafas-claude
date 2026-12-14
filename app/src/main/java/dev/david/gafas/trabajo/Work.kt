@@ -2,6 +2,8 @@ package dev.david.gafas.trabajo
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import dev.david.gafas.datos.MemoriaTrabajo
 import android.util.Base64
 import dev.david.gafas.herramientas.CamaraGafas
 import dev.david.gafas.ia.ClaudeApi
@@ -172,6 +174,51 @@ object Work {
         return archivo.absolutePath
     }
 
+    // ───────────────────────── Biblioteca ─────────────────────────
+
+    /** Archivos elegidos en el celular (o en Drive) para la biblioteca del contexto activo. */
+    fun importarContexto(uris: List<Uri>) {
+        val perfil = MemoriaTrabajo.activo()?.id ?: return
+        if (uris.isEmpty()) return
+        aviso.value = if (uris.size == 1) "Cargando el archivo…" else "Cargando ${uris.size} archivos…"
+        uris.forEach { uri ->
+            scope.launch(Dispatchers.IO) {
+                val (nombre, mime) = nombreYTipo(uri)
+                val copia = runCatching {
+                    val destino = File(app.cacheDir, "importar_${System.nanoTime()}")
+                    app.contentResolver.openInputStream(uri)?.use { entrada -> destino.outputStream().use { entrada.copyTo(it) } }
+                        ?: error("vacío")
+                    destino
+                }.onFailure { Diario.error("Biblioteca: no pude leer $nombre", it) }.getOrNull()
+                if (copia == null) {
+                    aviso.value = "No pude abrir $nombre"
+                } else {
+                    Importador(app, ajustes).importar(copia, nombre, mime, perfil)
+                }
+            }
+        }
+    }
+
+    /** Un archivo que llegó del Mac. */
+    private fun importarBytes(nombre: String, mime: String?, bytes: ByteArray) {
+        val perfil = MemoriaTrabajo.activo()?.id ?: return
+        scope.launch(Dispatchers.IO) {
+            val copia = File(app.cacheDir, "importar_${System.nanoTime()}").apply { writeBytes(bytes) }
+            Importador(app, ajustes).importar(copia, nombre, mime, perfil)
+        }
+        aviso.value = "Mac: $nombre a la biblioteca"
+    }
+
+    private fun nombreYTipo(uri: Uri): Pair<String, String?> {
+        val mime = app.contentResolver.getType(uri)
+        val nombre = runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment ?: "archivo"
+        return nombre to mime
+    }
+
     // ───────────────────────── Mac ─────────────────────────
 
     /** Prende o apaga el buzón que recibe screenshots del Mac según el ajuste. */
@@ -188,6 +235,7 @@ object Work {
                         }
                     },
                     alCambiarConexion = { macConectado.value = it },
+                    alRecibirContexto = { nombre, mime, bytes -> scope.launch { importarBytes(nombre, mime, bytes) } },
                 ).also { it.iniciar() }
             }
         } else {

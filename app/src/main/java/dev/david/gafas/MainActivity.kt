@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
         uri?.let { Work.recibirUri(it) }
     }
 
+    // El selector de documentos de Android: ve el celular, Drive y cualquier app de archivos
+    private val elegirArchivos = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        Work.importarContexto(uris)
+    }
+
     private val permisosAndroid = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refresco.intValue++
         // El SDK de Meta necesita el permiso de Bluetooth antes de poder arrancar
@@ -151,6 +156,9 @@ class MainActivity : ComponentActivity() {
             compartir = { texto ->
                 val enviar = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto)
                 startActivity(Intent.createChooser(enviar, "Compartir resumen"))
+            },
+            agregarContexto = {
+                elegirArchivos.launch(arrayOf("text/*", "application/pdf", "application/json", "application/octet-stream", "image/*", "video/*"))
             },
         )
         Work.iniciar(this)
