@@ -163,7 +163,7 @@ class Deepgram(
             append(if (compatibilidad >= 1) "&diarize=true" else "&diarize_model=latest")
             append("&encoding=linear16&sample_rate=16000&channels=1")
             append("&interim_results=true&smart_format=true&punctuate=true")
-            append("&endpointing=300&utterance_end_ms=1200&vad_events=true")
+            append("&endpointing=300&utterance_end_ms=1000&vad_events=true")
             // Palabras propias de tu trabajo (nombres, productos) para que las escriba bien
             if (compatibilidad < 2) terminos.take(40).forEach { append("&keyterm=").append(java.net.URLEncoder.encode(it, "UTF-8")) }
         }

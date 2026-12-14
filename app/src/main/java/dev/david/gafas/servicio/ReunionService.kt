@@ -192,6 +192,8 @@ class ReunionService : Service() {
                         SesionTrabajo.agregarFinal(trozo.hablante, trozo.texto, trozo.inicio, trozo.fin)
                         if (porGafas) SesionTrabajo.atribuirVolumen(trozo.hablante, trozo.inicio, trozo.fin)
                     }
+                    // Si ya llegó una pregunta completa, no se espera a que la persona termine de hablar
+                    if (evento.trozos.any { '?' in it.texto || '¿' in it.texto }) alTerminarTurno()
                 }
                 Deepgram.Evento.FinDeTurno -> alTerminarTurno()
                 is Deepgram.Evento.Estado -> {

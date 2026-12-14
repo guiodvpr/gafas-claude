@@ -2,6 +2,7 @@ package dev.david.gafas
 
 import dev.david.gafas.trabajo.Copiloto
 import dev.david.gafas.trabajo.Deepgram
+import dev.david.gafas.trabajo.Idioma
 import dev.david.gafas.trabajo.ServidorCapturas
 import dev.david.gafas.trabajo.Volumenes
 import java.io.ByteArrayInputStream
@@ -143,5 +144,15 @@ class WorkTest {
         v.atribuir(0, 0.0, 4.9)
         v.atribuir(1, 5.0, 9.9)
         assertNull(v.masFuerte())
+    }
+
+    // ── Idioma de la reunión ──
+
+    @Test fun detectaElIdiomaDeLaPregunta() {
+        assertEquals(Idioma.INGLES, Idioma.detectar("David, can you walk us through the test results?"))
+        assertEquals(Idioma.INGLES, Idioma.detectar("Any update?"))
+        assertEquals(Idioma.INGLES, Idioma.detectar("What’s the status on that ticket?"))
+        assertEquals(Idioma.ESPANOL, Idioma.detectar("¿Cómo vamos con el bug de login?"))
+        assertNull(Idioma.detectar("ok perfecto"))
     }
 }

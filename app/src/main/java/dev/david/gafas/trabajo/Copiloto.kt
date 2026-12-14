@@ -6,6 +6,8 @@ import dev.david.gafas.datos.MemoriaTrabajo
 import dev.david.gafas.herramientas.Resultado
 import dev.david.gafas.ia.ClaudeApi
 import dev.david.gafas.ia.Ensamblador
+import dev.david.gafas.ia.ErrorApi
+import dev.david.gafas.ia.PerfilModelo
 import dev.david.gafas.nucleo.Ajustes
 import dev.david.gafas.nucleo.Diario
 import java.io.ByteArrayOutputStream
@@ -35,6 +37,7 @@ class Copiloto(private val ajustes: Ajustes) {
      *   ALTERNATIVA: …
      */
     suspend fun sugerir(motivo: String, escrito: String?, alActualizar: (Sugerencia) -> Unit): Sugerencia {
+        val idioma = idiomaDeRespuesta(motivo, escrito)
         val pedido = buildString {
             appendLine("<reunion>")
             appendLine(SesionTrabajo.transcripcion().ifBlank { "(todavía no se ha dicho nada)" })
@@ -48,9 +51,14 @@ class Copiloto(private val ajustes: Ajustes) {
             appendLine("Dame dos opciones de lo que puedo decir ahora, en este formato exacto:")
             appendLine("SUGERIDA: (la mejor respuesta, lista para decirla tal cual)")
             appendLine("ALTERNATIVA: (otra forma, con un enfoque distinto: más corta, más prudente o que pide un dato)")
+            idioma?.let {
+                appendLine()
+                appendLine("IMPORTANTE: escribe las dos opciones en $it, que es el idioma en que se está hablando, aunque yo te escriba en otro idioma.")
+            }
         }
         val contenido = JSONArray()
-        imagenesRecientes(maximo = 1).forEach { contenido.put(it) }
+        // Una imagen solo pesa si es de hace muy poco; si no, hace más lenta la respuesta
+        imagenesRecientes(maximo = 1, minutos = 2).forEach { contenido.put(it) }
         contenido.put(texto(pedido))
 
         var actual = Sugerencia(motivo)
@@ -71,6 +79,25 @@ class Copiloto(private val ajustes: Ajustes) {
         return actual.copy(sugerida = s.ifBlank { escrita.toString().trim() }, alternativa = a, lista = true)
     }
 
+    /**
+     * El idioma en que hay que responder: el de la reunión. Si lo fijaste en Ajustes, ese.
+     * Si no, el de lo que te preguntaron; y si escribiste tú, el de lo que vienen diciendo los demás
+     * (puedes escribirme en español aunque la reunión sea en inglés).
+     */
+    private fun idiomaDeRespuesta(motivo: String, escrito: String?): String? {
+        when (ajustes.workIdioma) {
+            "en" -> return Idioma.INGLES
+            "es" -> return Idioma.ESPANOL
+        }
+        if (escrito == null) Idioma.detectar(motivo)?.let { return it }
+        val yo = SesionTrabajo.yo.value
+        val otros = SesionTrabajo.segmentos.value
+            .filter { it.hablante == null || it.hablante != yo }
+            .takeLast(6)
+            .joinToString(" ") { it.texto }
+        return Idioma.detectar(otros)
+    }
+
     // ───────────────────────── Orientación y preguntas ─────────────────────────
 
     /**
@@ -83,6 +110,7 @@ class Copiloto(private val ajustes: Ajustes) {
         contenido.put(
             texto(
                 buildString {
+                    appendLine("Ahora es ${ZonedDateTime.now().toLocalDateTime().withNano(0)}.")
                     appendLine("<reunion>")
                     appendLine(SesionTrabajo.transcripcion().ifBlank { "(sin conversación todavía)" })
                     appendLine("</reunion>")
@@ -151,19 +179,53 @@ class Copiloto(private val ajustes: Ajustes) {
         alTexto: (String) -> Unit,
     ) {
         val inicio = System.currentTimeMillis()
-        val cuerpo = JSONObject()
-            .put("model", modelo)
-            .put("stream", true)
-            .put("max_tokens", maxTokens)
-            .put("system", sistema)
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contenido)))
-            .put("output_config", JSONObject().put("effort", esfuerzo))
-        val ensamblador = Ensamblador()
-        ClaudeApi.transmitir(ajustes.apiKey, cuerpo, emptyList()) { evento ->
-            val novedad = ensamblador.procesar(evento)
-            if (novedad is Ensamblador.Novedad.Texto) alTexto(novedad.delta)
+        var primera = 0L
+        var conAfinacion = true
+        while (true) {
+            val cuerpo = JSONObject()
+                .put("model", modelo)
+                .put("stream", true)
+                .put("max_tokens", maxTokens)
+                // El system casi no cambia entre llamadas: con caché, la respuesta arranca antes
+                .put(
+                    "system",
+                    JSONArray().put(
+                        JSONObject().put("type", "text").put("text", sistema)
+                            .put("cache_control", JSONObject().put("type", "ephemeral")),
+                    ),
+                )
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contenido)))
+            if (conAfinacion) {
+                // Haiku sin pensamiento: lo que más se siente en una reunión es cuánto tarda la primera palabra
+                PerfilModelo.de(modelo).pensamiento?.let { cuerpo.put("thinking", it) }
+                cuerpo.put("output_config", JSONObject().put("effort", esfuerzo))
+            }
+            val ensamblador = Ensamblador()
+            var emitio = false
+            try {
+                ClaudeApi.transmitir(ajustes.apiKey, cuerpo, emptyList()) { evento ->
+                    val novedad = ensamblador.procesar(evento)
+                    if (novedad is Ensamblador.Novedad.Texto) {
+                        if (primera == 0L) primera = System.currentTimeMillis() - inicio
+                        emitio = true
+                        alTexto(novedad.delta)
+                    }
+                }
+            } catch (e: ErrorApi) {
+                val mensaje = e.message.orEmpty()
+                val esDeAfinacion = e.codigo == 400 && conAfinacion && !emitio &&
+                    ("thinking" in mensaje || "effort" in mensaje || "output_config" in mensaje)
+                if (!esDeAfinacion) throw e
+                Diario.info("Work · el modelo rechazó los ajustes de pensamiento; sigo sin ellos")
+                conAfinacion = false
+                continue
+            }
+            Diario.info(
+                "Work · $modelo · primera palabra ${primera} ms · total ${System.currentTimeMillis() - inicio} ms · " +
+                    "${ensamblador.tokensEntrada}+${ensamblador.tokensSalida} tokens",
+            )
+            return
         }
-        Diario.info("Work · $modelo · ${System.currentTimeMillis() - inicio} ms · ${ensamblador.tokensEntrada}+${ensamblador.tokensSalida} tokens")
     }
 
     private fun sistema(modo: String): String = buildString {
@@ -186,12 +248,11 @@ class Copiloto(private val ajustes: Ajustes) {
             appendLine(memoria.texto.take(60_000))
             appendLine("</memoria_laboral>")
         }
-        append("Ahora es ${ZonedDateTime.now().toLocalDateTime().withNano(0)}.")
     }
 
-    /** Las imágenes de los últimos 10 minutos, de la más reciente hacia atrás. */
-    private fun imagenesRecientes(maximo: Int): List<JSONObject> {
-        val desde = System.currentTimeMillis() - 10 * 60_000L
+    /** Las imágenes de los últimos [minutos], de la más reciente hacia atrás. */
+    private fun imagenesRecientes(maximo: Int, minutos: Int = 10): List<JSONObject> {
+        val desde = System.currentTimeMillis() - minutos * 60_000L
         return SesionTrabajo.imagenes.value.filter { it.hora >= desde }.takeLast(maximo).mapNotNull { bloque(it) }
     }
 
