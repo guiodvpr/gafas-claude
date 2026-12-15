@@ -102,6 +102,18 @@
             </intent-filter>
         </activity>
 
+        <!-- Lee las notificaciones de las apps que escojas (Duet) para decírtelas en las gafas.
+             Solo funciona si le das "Acceso a notificaciones" en los ajustes de Android. -->
+        <service
+            android:name=".servicio.EscuchaNotificaciones"
+            android:exported="true"
+            android:label="Gafas + Claude"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- La reunión en curso: micrófono abierto con la pantalla apagada -->
         <service
             android:name=".servicio.ReunionService"

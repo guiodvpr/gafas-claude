@@ -1,6 +1,8 @@
 package dev.david.gafas
 
 import dev.david.gafas.datos.TipoDoc
+import dev.david.gafas.puente.Avisos
+import dev.david.gafas.puente.PuenteMac
 import dev.david.gafas.trabajo.Contexto
 import dev.david.gafas.trabajo.Copiloto
 import dev.david.gafas.trabajo.Importador
@@ -9,6 +11,8 @@ import dev.david.gafas.trabajo.Idioma
 import dev.david.gafas.trabajo.ServidorCapturas
 import dev.david.gafas.trabajo.Volumenes
 import java.io.ByteArrayInputStream
+import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -202,5 +206,73 @@ class WorkTest {
         assertEquals(300, p!!.cuerpo.size)
         val captura = "POST /captura HTTP/1.1\r\nContent-Length: 300\r\n\r\n".toByteArray() + ByteArray(300)
         assertNull(ServidorCapturas.leerPeticion(ByteArrayInputStream(captura)) { if (it == "/contexto") 1_000 else 100 })
+    }
+
+    // ── Puente con el Mac ──
+
+    @Test fun sinAgenteNoSeMandaNada(): Unit = runBlocking {
+        PuenteMac.reiniciar()
+        assertTrue(PuenteMac.ejecutar("abre el proyecto", confirmado = false, nueva = false, esperaMs = 200) is PuenteMac.Respuesta.Imposible)
+    }
+
+    @Test fun laOrdenVaYLaRespuestaVuelve(): Unit = runBlocking {
+        PuenteMac.reiniciar()
+        PuenteMac.conectado.value = true
+        // El "Mac": recoge la orden y contesta
+        thread {
+            val tarea = PuenteMac.siguiente(5_000)!!
+            assertEquals("tarea\n${tarea.id}\nconfirmado=1 nueva=0\nborra el archivo viejo", PuenteMac.formatear(tarea))
+            assertTrue(PuenteMac.entregar(tarea.id, "  Borrado.  ", ok = true))
+            assertFalse(PuenteMac.entregar(tarea.id, "otra vez", ok = true)) // una respuesta por orden
+        }
+        val r = PuenteMac.ejecutar("borra el archivo viejo", confirmado = true, nueva = false, esperaMs = 5_000)
+        assertEquals(PuenteMac.Respuesta.Lista("Borrado.", true), r)
+    }
+
+    @Test fun siElMacSeDemoraLaRespuestaLlegaDespues(): Unit = runBlocking {
+        PuenteMac.reiniciar()
+        PuenteMac.conectado.value = true
+        var tarde: String? = null
+        PuenteMac.alTerminarTarde = { orden, texto, _ -> tarde = "$orden → $texto" }
+        var recogida: PuenteMac.Tarea? = null
+        thread { recogida = PuenteMac.siguiente(5_000) }
+        assertEquals(PuenteMac.Respuesta.Sigue, PuenteMac.ejecutar("corre las pruebas", false, false, esperaMs = 300))
+        assertNull(tarde)
+        PuenteMac.entregar(recogida!!.id, "Pasaron todas.", ok = true)
+        assertEquals("corre las pruebas → Pasaron todas.", tarde)
+    }
+
+    @Test fun siNadieRecogeLaOrdenSeRetira(): Unit = runBlocking {
+        PuenteMac.reiniciar()
+        PuenteMac.conectado.value = true
+        assertTrue(PuenteMac.ejecutar("algo", false, false, esperaMs = 200) is PuenteMac.Respuesta.Imposible)
+        assertNull(PuenteMac.siguiente(0)) // no queda para ejecutarse más tarde por sorpresa
+    }
+
+    @Test fun reconoceLaDireccionDeTailscale() {
+        assertTrue(ServidorCapturas.esTailscale(byteArrayOf(100, 101, 5, 9)))
+        assertTrue(ServidorCapturas.esTailscale(byteArrayOf(100, 127, 0, 1)))
+        assertFalse(ServidorCapturas.esTailscale(byteArrayOf(100, 128.toByte(), 0, 1)))
+        assertFalse(ServidorCapturas.esTailscale(byteArrayOf(192.toByte(), 168.toByte(), 1, 5)))
+    }
+
+    // ── Avisos de Duet ──
+
+    @Test fun noRepiteElMismoAviso() {
+        val antes = listOf("Tu resumen de la mañana está listo" to 1_000_000L)
+        assertFalse(Avisos.esNuevo("Tu resumen de la mañana está listo", 1_030_000L, antes))
+        assertTrue(Avisos.esNuevo("Tu resumen de la mañana está listo", 1_200_000L, antes)) // más de 2 minutos después
+        assertTrue(Avisos.esNuevo("Otro mensaje", 1_030_000L, antes))
+        assertFalse(Avisos.esNuevo("  ", 1_030_000L, antes))
+    }
+
+    @Test fun preparaElAvisoParaLeerlo() {
+        assertEquals("Reunión movida a las 3.", Avisos.paraVoz("**Reunión** movida\n a las 3."))
+        val largo = "Primera frase del resumen. " + "Sigue una explicación muy larga del día. ".repeat(20)
+        val voz = Avisos.paraVoz(largo, maximo = 120)
+        assertTrue(voz.endsWith("Hay más en la app."))
+        assertTrue(voz.length < 150)
+        assertEquals(setOf("com.anthropic.aibo", "com.whatsapp"), Avisos.paquetes("com.anthropic.aibo, com.whatsapp ,basura"))
+        assertEquals("Duet", Avisos.nombre("com.anthropic.aibo"))
     }
 }

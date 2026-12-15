@@ -3,12 +3,16 @@ package dev.david.gafas.trabajo
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import dev.david.gafas.datos.Historial
 import dev.david.gafas.datos.MemoriaTrabajo
+import dev.david.gafas.datos.Rol
 import android.util.Base64
 import dev.david.gafas.herramientas.CamaraGafas
 import dev.david.gafas.ia.ClaudeApi
 import dev.david.gafas.nucleo.Ajustes
 import dev.david.gafas.nucleo.Diario
+import dev.david.gafas.puente.Avisos
+import dev.david.gafas.puente.PuenteMac
 import dev.david.gafas.servicio.AsistenteService
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -49,6 +53,12 @@ object Work {
         ajustes = Ajustes.de(app)
         copiloto = Copiloto(ajustes)
         actualizarBuzonMac()
+        // Una orden al Mac que se demoró más que la espera: cuando llega, se guarda y se lee al oído
+        PuenteMac.alTerminarTarde = { orden, texto, ok ->
+            val corto = Avisos.paraVoz(texto, 500)
+            Historial.agregar(Rol.CLAUDE, if (ok) "Tu Mac terminó: $corto" else "Tu Mac no pudo: $corto", listOf("Usó tu Mac"))
+            AsistenteService.instancia?.macTermino(orden, corto)
+        }
     }
 
     val listo: Boolean get() = ::app.isInitialized

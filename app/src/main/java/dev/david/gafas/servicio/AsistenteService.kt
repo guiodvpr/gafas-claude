@@ -608,19 +608,25 @@ class AsistenteService : Service() {
         oido?.pedir(Oido.Modo.ESCUCHANDO_SEGUIMIENTO)
     }
 
-    /** Dice algo en voz alta por iniciativa propia (un recordatorio). Espera a que haya un hueco. */
-    fun anunciar(texto: String) {
+    /** Dice algo en voz alta por iniciativa propia (un recordatorio, un aviso de Duet, el Mac que terminó). Espera a que haya un hueco. */
+    fun anunciar(texto: String, de: String = "Recordatorio") {
         scope.launch {
             if (!listo) return@launch
             withTimeoutOrNull(120_000) { Estado.fase.first { it == Fase.ESPERANDO } } ?: return@launch
             oido?.pedir(Oido.Modo.DORMIDO)
             Estado.fase.value = Fase.HABLANDO
-            Estado.detalle.value = "Recordatorio"
+            Estado.detalle.value = de
             sonar(Voz.Sonido.ENTENDIDO)
-            voz.decir("Recordatorio: $texto")
+            voz.decir("$de: $texto")
             voz.esperarSilencio()
             if (Estado.fase.value == Fase.HABLANDO) reposar()
         }
+    }
+
+    /** El Mac terminó una tarea que se había demorado: se cuenta al oído y queda en la conversación. */
+    fun macTermino(orden: String, texto: String) {
+        if (listo) agente.anotarTardio(orden, texto)
+        anunciar(texto, "Tu Mac")
     }
 
     private fun sonar(sonido: Voz.Sonido) {

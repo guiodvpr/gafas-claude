@@ -27,6 +27,18 @@ class Catalogo(private val context: Context) {
             herramientas = listOf(camara),
         ),
         Capacidad(
+            id = "mac",
+            titulo = "Tu Mac",
+            descripcion = "\"Abre el proyecto y corre las pruebas\", \"¿qué correos llegaron hoy?\". La orden va al Claude Code de tu computador, que tiene la terminal, tus archivos y tus cuentas conectadas. Se configura en Work → Ajustes.",
+            herramientas = listOf(Mac(context)),
+        ),
+        Capacidad(
+            id = "duet",
+            titulo = "Duet",
+            descripcion = "Te lee en las gafas lo que Claude Duet te escribe y le contesta cuando su notificación lo permite. Necesita acceso a notificaciones (Work → Ajustes).",
+            herramientas = listOf(Duet(context)),
+        ),
+        Capacidad(
             id = "calendario",
             titulo = "Calendario",
             descripcion = "Consulta tu agenda y crea o borra eventos en el calendario del celular (el de Google incluido).",

@@ -171,6 +171,17 @@ class Ajustes private constructor(context: Context) {
         get() = prefs.getBoolean("work_mic_celular", false)
         set(valor) = guardar { putBoolean("work_mic_celular", valor) }
 
+    // ---- Duet y otras apps ----
+    /** Leer en las gafas las notificaciones de las apps de [appsAvisos]. */
+    var leerAvisos: Boolean
+        get() = prefs.getBoolean("leer_avisos", true)
+        set(valor) = guardar { putBoolean("leer_avisos", valor) }
+
+    /** Paquetes de las apps que se leen, separados por coma. Por defecto, Claude Duet. */
+    var appsAvisos: String
+        get() = texto("apps_avisos", "com.anthropic.aibo")
+        set(valor) = guardar { putString("apps_avisos", valor) }
+
     // ---- Capacidades ----
     fun capacidadActiva(id: String, porDefecto: Boolean): Boolean = prefs.getBoolean("cap_$id", porDefecto)
 

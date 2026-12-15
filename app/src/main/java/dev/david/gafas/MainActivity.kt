@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -46,6 +47,7 @@ import dev.david.gafas.nucleo.Ajustes
 import dev.david.gafas.nucleo.Diario
 import dev.david.gafas.nucleo.Estado
 import dev.david.gafas.servicio.AsistenteService
+import dev.david.gafas.servicio.EscuchaNotificaciones
 import dev.david.gafas.servicio.ReunionService
 import dev.david.gafas.trabajo.Work
 import dev.david.gafas.ui.Acciones
@@ -160,6 +162,11 @@ class MainActivity : ComponentActivity() {
             agregarContexto = {
                 elegirArchivos.launch(arrayOf("text/*", "application/pdf", "application/json", "application/octet-stream", "image/*", "video/*"))
             },
+            abrirAccesoNotificaciones = {
+                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    .onFailure { Estado.avisar("Ábrelo en Ajustes del celular → Notificaciones → Acceso a notificaciones") }
+            },
+            tieneAccesoNotificaciones = { EscuchaNotificaciones.tieneAcceso(this) },
         )
         Work.iniciar(this)
         abrirPestanaPedida(intent)

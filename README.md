@@ -69,6 +69,33 @@ Pestaña **Work**: las gafas escuchan la reunión, el celular muestra quién dic
 
 Ojo: el micrófono de las gafas oye lo que suena en el cuarto. En una llamada de Teams con audífonos, las otras voces no le llegan; en ese caso pon el audio del computador por parlante o usa el micrófono del celular (Work → Ajustes).
 
+## Tu Mac y Duet por voz
+
+Dices *"oye claudio, …"* y la orden llega al **Claude Code de tu Mac**, que tiene la terminal, tus archivos y los conectores de tu cuenta de Claude (Gmail, Google Calendar, Drive y los que tengas). La respuesta te suena en las gafas.
+
+```
+Gafas → celular (Claude decide) → cola de órdenes ← agente del Mac (pregunta cada rato)
+                                                        └→ claude -p "orden" → respuesta → celular → gafas
+```
+
+**Configurarlo (una vez):** en la app, *Work → Ajustes → Tu Mac → Conectar con el Mac* y copia los dos comandos. En el Mac, en la carpeta del proyecto:
+
+```
+./mac/enviar-captura.sh configurar <IP> <TOKEN>
+./mac/enviar-captura.sh instalar      # deja el agente prendido siempre
+./mac/enviar-captura.sh orden "dime qué hay en mi carpeta de descargas"   # prueba sin el celular
+```
+
+Necesita Claude Code instalado y con tu sesión iniciada en el Mac. Si tienes **Tailscale** en el celular y en el Mac, la app usa esa dirección: no cambia y funciona desde la calle. Con la dirección del Wi-Fi solo funciona en la misma red y hay que reconfigurar si cambia.
+
+**Seguridad:**
+- El Mac es el que viene por las órdenes; no abre ningún puerto. Cada pedido va con la contraseña que comparten tu celular y tu Mac.
+- Claude Code corre en modo automático (`--permission-mode auto`): un revisor aparte bloquea las acciones peligrosas. Nunca se usa el modo que se salta los permisos.
+- Borrar, enviar, publicar, hacer push, pagar o instalar solo pasa después de que digas que sí por voz.
+- Lo que el Mac no alcance a terminar en 75 segundos sigue corriendo y el resultado se te lee cuando llegue.
+
+**Duet:** Claude Duet no tiene forma de recibir mensajes de otra app (solo se le escribe o se le habla dentro de la suya). Lo que sí hace esta app: te **lee en las gafas lo que Duet te escribe** y, si su notificación trae botón de responder, le contesta ("respóndele a Duet que sí"). Se activa en *Work → Ajustes → Duet → Dar acceso* (acceso a notificaciones de Android; solo se leen las apps de la lista).
+
 ## Cómo está armado
 
 ```
@@ -111,6 +138,8 @@ Lo que **solo se puede comprobar en tu celular**:
 
 - ⚠️ Las llamadas al SDK de Meta se escribieron siguiendo su ejemplo oficial, pero no se compilaron contra el SDK. Lo más incierto es la batería de las gafas (`Gafas.kt`, `batteryLevel`): si Gradle se queja ahí, borra ese bloque y lo demás no se afecta.
 - ⚠️ Nada se ha ejecutado en un dispositivo: audio por Bluetooth, tiempos reales y aspecto visual están sin probar.
+- ✅ El puente con el Mac se probó de punta a punta con un Claude de mentira: orden simple, orden confirmada, orden lenta (respuesta tardía), error y continuidad de la conversación.
+- ⚠️ No se probó en un Mac real: `instalar` (launchd), que Claude Code cargue tus conectores en modo `-p`, ni si la notificación de Duet trae botón de responder.
 - ⚠️ Work: la conexión real con Deepgram no se probó (no hay red hacia ellos desde donde se construyó). Si rechaza algún parámetro, la app reintenta sola con menos opciones; **Ajustes → Diagnóstico** lo muestra.
 - ⚠️ No pude confirmar que "claudio" esté en el diccionario del modelo de voz. Por eso la frase por defecto incluye el respaldo *"oye asistente"*.
 

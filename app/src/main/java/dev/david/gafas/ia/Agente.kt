@@ -362,6 +362,11 @@ class Agente(
         fotoUsosRestantes = 2
     }
 
+    /** Algo que pasó fuera de un turno (el Mac terminó una tarea larga): queda en la conversación para poder hablar de eso. */
+    fun anotarTardio(orden: String, resultado: String) {
+        guardarIntercambio("(El Mac terminó una orden que le habías pasado: $orden)", resultado.take(2_000))
+    }
+
     private fun guardarIntercambio(pregunta: String, respuesta: String) {
         intercambios.addLast(pregunta to respuesta)
         while (intercambios.size > MAX_INTERCAMBIOS) intercambios.removeFirst()

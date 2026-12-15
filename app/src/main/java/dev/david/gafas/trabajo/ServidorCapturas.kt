@@ -1,6 +1,7 @@
 package dev.david.gafas.trabajo
 
 import dev.david.gafas.nucleo.Diario
+import dev.david.gafas.puente.PuenteMac
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -34,10 +35,13 @@ class ServidorCapturas(
      */
     private val pedidos = LinkedBlockingQueue<Long>()
     @Volatile private var ultimaVisita = 0L
+
+    /** Última vez que preguntó un agente que además sabe ejecutar órdenes (manda X-Agente). */
+    @Volatile private var ultimaVisitaAgente = 0L
     private var vigia: Thread? = null
 
     fun pedirCaptura() {
-        pedidos.clear()
+        pedidos.removeIf { it != TIMBRE }
         pedidos.offer(System.currentTimeMillis())
     }
 
@@ -48,6 +52,7 @@ class ServidorCapturas(
         return runCatching {
             val nuevo = ServerSocket(PUERTO)
             socket = nuevo
+            PuenteMac.alEncolar = { pedidos.offer(TIMBRE) }
             thread(name = "buzon-mac", isDaemon = true) {
                 while (!nuevo.isClosed) {
                     val cliente = runCatching { nuevo.accept() }.getOrNull() ?: break
@@ -63,6 +68,7 @@ class ServidorCapturas(
                         antes = ahora
                         alCambiarConexion(ahora)
                     }
+                    PuenteMac.conectado.value = System.currentTimeMillis() - ultimaVisitaAgente < 70_000
                     runCatching { Thread.sleep(2_000) }
                 }
             }
@@ -77,6 +83,7 @@ class ServidorCapturas(
         vigia?.interrupt()
         vigia = null
         alCambiarConexion(false)
+        PuenteMac.conectado.value = false
     }
 
     private fun atender(cliente: Socket) = cliente.use {
@@ -98,12 +105,49 @@ class ServidorCapturas(
                     }
                 }
                 peticion.metodo == "GET" && peticion.ruta == "/pedido" -> {
-                    ultimaVisita = System.currentTimeMillis()
+                    // Solo los agentes nuevos (X-Agente) reciben órdenes: uno viejo las perdería
+                    val esAgente = peticion.encabezados.containsKey("x-agente")
                     it.soTimeout = 0
-                    val pedido = pedidos.poll(50, TimeUnit.SECONDS)
+                    val limite = System.currentTimeMillis() + 50_000
+                    var respuesta = "nada"
                     ultimaVisita = System.currentTimeMillis()
-                    // Un pedido de hace más de 20 s ya no sirve (la reunión siguió)
-                    200 to if (pedido != null && System.currentTimeMillis() - pedido < 20_000) "captura" else "nada"
+                    if (esAgente) {
+                        ultimaVisitaAgente = ultimaVisita
+                        PuenteMac.conectado.value = true
+                    }
+                    while (true) {
+                        if (esAgente) {
+                            val tarea = PuenteMac.siguiente(0)
+                            if (tarea != null) {
+                                respuesta = PuenteMac.formatear(tarea)
+                                break
+                            }
+                        }
+                        // Duerme hasta que haya algo: un pedido de screenshot o el timbre de una orden nueva
+                        val falta = limite - System.currentTimeMillis()
+                        if (falta <= 0) break
+                        val pedido = pedidos.poll(falta, TimeUnit.MILLISECONDS) ?: break
+                        if (pedido == TIMBRE) continue
+                        // Un pedido de hace más de 20 s ya no sirve (la reunión siguió)
+                        if (System.currentTimeMillis() - pedido < 20_000) {
+                            respuesta = "captura"
+                            break
+                        }
+                    }
+                    ultimaVisita = System.currentTimeMillis()
+                    if (esAgente) ultimaVisitaAgente = ultimaVisita
+                    200 to respuesta
+                }
+                peticion.metodo == "POST" && peticion.ruta == "/resultado" -> {
+                    val id = peticion.encabezados["x-id"]?.toLongOrNull()
+                    val ok = peticion.encabezados["x-estado"] != "error"
+                    if (id == null) {
+                        400 to "Falta X-Id"
+                    } else if (PuenteMac.entregar(id, String(peticion.cuerpo, Charsets.UTF_8).take(MAXIMO_RESPUESTA), ok)) {
+                        200 to "Recibido"
+                    } else {
+                        404 to "Esa orden ya no existe"
+                    }
                 }
                 peticion.metodo == "POST" && peticion.ruta == "/captura" -> {
                     if (peticion.cuerpo.isEmpty()) {
@@ -129,6 +173,26 @@ class ServidorCapturas(
         const val PUERTO = 8787
         private const val MAXIMO = 25 * 1024 * 1024
         private const val MAXIMO_CONTEXTO = 80 * 1024 * 1024
+        private const val MAXIMO_RESPUESTA = 20_000
+
+        /** En la cola de pedidos, marca que hay una orden para el Mac (no es un screenshot). */
+        private const val TIMBRE = -1L
+
+        /**
+         * La dirección del celular en Tailscale (100.64.0.0/10), si está instalado. Es fija y
+         * funciona desde cualquier red, así que es la mejor para el agente del Mac.
+         */
+        fun direccionTailscale(): String? = runCatching {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }
+                .filterIsInstance<Inet4Address>()
+                .firstOrNull { esTailscale(it.address) }?.hostAddress
+        }.getOrNull()
+
+        /** 100.64.0.0/10: el rango que usa Tailscale. Lógica pura, con pruebas. */
+        fun esTailscale(ip: ByteArray): Boolean =
+            ip.size == 4 && (ip[0].toInt() and 0xFF) == 100 && (ip[1].toInt() and 0xC0) == 64
 
         /** La IP del celular en el Wi-Fi, para escribirla en el script del Mac. */
         fun direccion(): String? = runCatching {

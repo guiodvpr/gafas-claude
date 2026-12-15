@@ -57,6 +57,7 @@ import dev.david.gafas.datos.PerfilTrabajo
 import dev.david.gafas.datos.Reunion
 import dev.david.gafas.datos.Reuniones
 import dev.david.gafas.nucleo.Ajustes
+import dev.david.gafas.puente.PuenteMac
 import dev.david.gafas.trabajo.EstadoReunion
 import dev.david.gafas.trabajo.ServidorCapturas
 import dev.david.gafas.trabajo.SesionTrabajo
@@ -78,6 +79,9 @@ class AccionesWork(
     val compartir: (String) -> Unit,
     /** Abre el selector de archivos del celular (incluye Drive) para la biblioteca. */
     val agregarContexto: () -> Unit,
+    /** Abre la pantalla de Android donde se da el "Acceso a notificaciones" (para leer a Duet). */
+    val abrirAccesoNotificaciones: () -> Unit,
+    val tieneAccesoNotificaciones: () -> Boolean,
 )
 
 private enum class VistaWork(val titulo: String) { VIVO("En vivo"), MEMORIA("Memoria"), REUNIONES("Reuniones"), AJUSTES("Ajustes") }
@@ -620,6 +624,17 @@ private fun AjustesWork(ajustes: Ajustes, acciones: AccionesWork) {
     var orientar by remember { mutableStateOf(ajustes.workOrientarAlCapturar) }
     var recibirMac by remember { mutableStateOf(ajustes.workRecibirMac) }
     val macConectado by Work.macConectado.collectAsState()
+    val agenteMac by PuenteMac.conectado.collectAsState()
+    var leerAvisos by remember { mutableStateOf(ajustes.leerAvisos) }
+    var apps by remember { mutableStateOf(ajustes.appsAvisos) }
+    var accesoAvisos by remember { mutableStateOf(acciones.tieneAccesoNotificaciones()) }
+    // El permiso se da en los ajustes de Android: al volver, se revisa solo
+    LaunchedEffect(Unit) {
+        while (true) {
+            accesoAvisos = acciones.tieneAccesoNotificaciones()
+            delay(1_500)
+        }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         TituloSeccion("Transcripción")
@@ -673,36 +688,82 @@ private fun AjustesWork(ajustes: Ajustes, acciones: AccionesWork) {
             }
         }
 
-        TituloSeccion("Screenshots del Mac")
+        TituloSeccion("Tu Mac")
         Tarjeta {
-            FilaInterruptor("Recibir del Mac", "Por tu Wi-Fi, mientras la app esté abierta o haya una reunión.", recibirMac) {
+            FilaInterruptor(
+                "Conectar con el Mac",
+                "Órdenes por voz (\"oye claudio, abre el proyecto y corre las pruebas\"), screenshots y archivos. El Mac es el que viene a preguntar; el celular no entra a tu Mac.",
+                recibirMac,
+            ) {
                 recibirMac = it
                 ajustes.workRecibirMac = it
                 Work.actualizarBuzonMac()
             }
             if (recibirMac) {
-                val ip = remember(recibirMac) { ServidorCapturas.direccion() }
+                val wifi = remember(recibirMac) { ServidorCapturas.direccion() }
+                val tailscale = remember(recibirMac) { ServidorCapturas.direccionTailscale() }
+                // Con Tailscale la dirección no cambia y sirve desde cualquier red
+                val ip = tailscale ?: wifi
                 val token = remember { ajustes.workTokenMac }
                 Spacer(Modifier.height(6.dp))
-                Pildora(if (macConectado) "Mac escuchando" else "Mac sin conectar", if (macConectado) Paleta.Menta else Paleta.Gris)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pildora(if (agenteMac) "Órdenes: listo" else "Órdenes: sin agente", if (agenteMac) Paleta.Menta else Paleta.Gris)
+                    Pildora(if (macConectado) "Screenshots: listo" else "Screenshots: no", if (macConectado) Paleta.Menta else Paleta.Gris)
+                }
                 Spacer(Modifier.height(8.dp))
                 if (ip == null) {
                     Text("Conéctate a un Wi-Fi para ver la dirección.", color = colores.error, style = MaterialTheme.typography.bodySmall)
                 } else {
-                    val config = "GAFAS_IP=$ip GAFAS_TOKEN=$token"
                     Text(
-                        "En el Mac, en la carpeta del proyecto: ./mac/enviar-captura.sh configurar $ip $token",
+                        "En el Mac, en la carpeta del proyecto, una sola vez:\n1. ./mac/enviar-captura.sh configurar $ip $token\n2. ./mac/enviar-captura.sh instalar",
                         style = MaterialTheme.typography.bodySmall,
                         color = colores.onSurface,
                     )
                     Spacer(Modifier.height(8.dp))
-                    BotonSuave("Copiar configuración") { acciones.copiar("./mac/enviar-captura.sh configurar $ip $token") }
+                    BotonSuave("Copiar los dos comandos") {
+                        acciones.copiar("./mac/enviar-captura.sh configurar $ip $token && ./mac/enviar-captura.sh instalar")
+                    }
                     Text(
-                        "El Mac y el celular deben estar en la misma red. $config",
+                        if (tailscale != null) {
+                            "Usando tu dirección de Tailscale: funciona desde cualquier red y no cambia."
+                        } else {
+                            "Dirección del Wi-Fi: sirve mientras el Mac y el celular estén en la misma red, y puede cambiar de un día a otro. Con Tailscale en los dos queda fija y funciona desde la calle."
+                        },
                         modifier = Modifier.padding(top = 6.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = colores.onSurfaceVariant,
                     )
+                }
+            }
+        }
+
+        TituloSeccion("Duet")
+        Tarjeta {
+            FilaInterruptor("Leerme lo que escribe Duet", "Suena en las gafas cuando el asistente está prendido. También puedes decir \"¿qué dijo Duet?\" o \"respóndele que…\".", leerAvisos) {
+                leerAvisos = it
+                ajustes.leerAvisos = it
+            }
+            if (leerAvisos) {
+                Spacer(Modifier.height(6.dp))
+                Pildora(if (accesoAvisos) "Acceso a notificaciones: listo" else "Falta el acceso a notificaciones", if (accesoAvisos) Paleta.Menta else Paleta.Ambar)
+                if (!accesoAvisos) {
+                    Spacer(Modifier.height(8.dp))
+                    BotonSuave("Dar acceso", alTocar = acciones.abrirAccesoNotificaciones)
+                    Text(
+                        "Si Android lo muestra bloqueado: Ajustes del celular → Aplicaciones → Gafas + Claude → ⋮ → Permitir ajustes restringidos, y vuelve a intentar.",
+                        modifier = Modifier.padding(top = 6.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colores.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Campo(
+                    apps,
+                    "Apps que se leen",
+                    ayuda = "Paquetes separados por coma. Duet es com.anthropic.aibo. De las demás apps no se lee ni se guarda nada.",
+                ) {
+                    apps = it
+                    ajustes.appsAvisos = it
                 }
             }
         }
